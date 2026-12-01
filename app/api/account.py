@@ -9,12 +9,15 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import tenancy
 from app.core.auth import AuthContext, get_auth
 from app.core.clock import utcnow
 from app.core.config import settings
 from app.core.security import burn_password_check, hash_password, hash_token, new_token, verify_password
 from app.db.session import get_db
 from app.models.account import Account, AuthSession, LoginAttempt, Membership, Organization
+from app.models.channel import Channel
+from app.models.message import Message
 
 router = APIRouter()
 
@@ -177,3 +180,25 @@ def logout(response: Response, ctx: AuthContext = Depends(get_auth), db: Session
 @router.get("/me")
 def me(ctx: AuthContext = Depends(get_auth)):
     return _me(ctx.account, ctx.organization, ctx.role, ctx.session)
+
+
+@router.get("/setup")
+def setup_status(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    """Where this organization is in getting set up, for the guided setup screen."""
+    org = ctx.organization_id
+    workspace = tenancy.connected_workspace(db, org)
+    selected = tenancy.channels(db, org).filter(Channel.is_selected.is_(True)).all()
+    synced = 0
+    if selected:
+        synced = db.query(Message).filter(Message.channel_id.in_([c.id for c in selected])).count()
+    return {
+        "slack_app_configured": bool(
+            settings.SLACK_CLIENT_ID and settings.SLACK_CLIENT_SECRET and settings.SLACK_REDIRECT_URI
+            and settings.TOKEN_ENCRYPTION_KEY
+        ),
+        "slack_connected": workspace is not None,
+        "workspace_name": workspace.name if workspace else None,
+        "channels_selected": [{"id": c.id, "name": c.name} for c in selected],
+        "messages_synced": synced,
+        "reports": tenancy.reports(db, org).count(),
+    }

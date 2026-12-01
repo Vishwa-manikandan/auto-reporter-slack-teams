@@ -6,12 +6,19 @@ from app.main import app
 client = TestClient(app)
 
 
-def test_root():
-    response = client.get("/")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["message"] == "Auto-Reporter API"
-    assert data["status"] == "healthy"
+def test_root_opens_the_app():
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/ui/"
+
+
+def test_ui_and_assets_are_served_with_security_headers():
+    page = client.get("/ui/")
+    assert page.status_code == 200 and "app.js" in page.text
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert page.headers["x-frame-options"] == "DENY"
+    assert client.get("/ui/assets/app.js").status_code == 200
+    assert client.get("/ui/assets/app.css").status_code == 200
 
 
 def test_health():

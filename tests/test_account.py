@@ -127,3 +127,13 @@ def test_session_token_is_not_stored_in_plaintext(anon_client, session_factory):
     stored = db.query(AuthSession).one()
     db.close()
     assert stored.token_hash != cookie and len(stored.token_hash) == 64
+
+
+def test_setup_status_for_a_new_organization(client):
+    data = client.get("/api/v1/account/setup").json()
+    assert data["slack_connected"] is False
+    assert data["channels_selected"] == []
+    assert data["messages_synced"] == 0
+    assert data["reports"] == 0
+    client.post("/api/v1/reports/from-text", json={"messages": [{"user": "a", "text": "We are blocked."}]})
+    assert client.get("/api/v1/account/setup").json()["reports"] == 1

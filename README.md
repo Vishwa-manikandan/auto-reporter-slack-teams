@@ -1,16 +1,39 @@
 # Auto-Reporter for Slack Teams
 
-![Auto-Reporter web UI: a Slack thread beside a generated status report with confidence scores and source links](docs/screenshot.png)
+Turn your team's Slack conversations into status reports you can check, correct and share. Auto-Reporter groups blockers, action items, decisions, bugs and feature requests, quotes the message each item came from, and records corrections as evaluation data.
 
-Turn a long Slack thread into a status report you can check, correct and share. Auto-Reporter groups blockers, action items, decisions, bugs and feature requests, keeps a link to the message each item came from, and records corrections as evaluation data.
+## Run it
+
+```bash
+cp .env.example .env        # set TOKEN_ENCRYPTION_KEY and your Slack app values
+docker compose up --build   # API + Postgres on http://localhost:8000
+```
+
+Or without Docker (SQLite, plain http):
 
 ```bash
 pip install -r requirements.txt
-uvicorn app.main:app --reload
-# open http://localhost:8000/ui/ and press Generate report
+SESSION_COOKIE_SECURE=false uvicorn app.main:app --reload
 ```
 
-No Slack app or API key is needed for that demo. With the default `AI_PROVIDER=mock` the report comes from a deterministic rule extractor, and the UI and every export say so instead of passing the output off as model-written.
+Open http://localhost:8000, create an account, and follow the setup steps:
+
+1. **Connect Slack.** Each organization connects its own workspace through OAuth. Tokens are encrypted at rest. There is no shared bot token.
+2. **Choose channels.** Public channels are joined automatically; invite the app to private ones.
+3. **Sync** recent messages.
+4. **Create a report** for the last 24 hours or 7 days, then edit it, tick items off, flag wrong ones, export it or post it to Slack.
+
+You can also paste a conversation under **New report** without connecting Slack.
+
+### Accounts and security
+
+- Sign-up creates an organization; every workspace, channel, message and report belongs to one, and other customers' records return 404.
+- Passwords are hashed with scrypt. Sessions are HttpOnly, SameSite=Lax, Secure cookies stored only as hashes. Requests that change data need the session's CSRF token. Failed sign-ins are rate limited.
+- `ALLOW_SIGNUP=false` closes registration.
+
+### Extraction
+
+`AI_PROVIDER=rules` (default) uses the built-in rule extractor on your real messages; no key or model is needed. Set `anthropic`, `openai` or `ollama` to use a model; if a call fails, the report falls back to rules and says so.
 
 ## Why this exists
 
@@ -25,13 +48,17 @@ Only features with an automated test or a recorded check are marked Working.
 | FastAPI service | Working | [`tests/test_api.py`](tests/test_api.py) |
 | Rule extractor (negation, quotes, owners) | Working | [`tests/test_rule_extractor.py`](tests/test_rule_extractor.py) |
 | Labelled evaluation harness | Working | [`tests/test_eval.py`](tests/test_eval.py), [`eval/run_eval.py`](eval/run_eval.py) |
-| Demo report API and persistence | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
+| Accounts, sign-in sessions, CSRF, rate limiting | Working | [`tests/test_account.py`](tests/test_account.py) |
+| Every API route requires sign-in; per-organization isolation | Working | [`tests/test_isolation.py`](tests/test_isolation.py) |
+| Connect, choose channels, sync, daily/weekly channel reports | Working (Slack mocked) | [`tests/test_channel_reports.py`](tests/test_channel_reports.py) |
+| Reports from pasted text, persistence | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
+| Postgres | Working | Full suite runs against Postgres in CI |
 | Done state, edit, reorder, delete items | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
 | Corrections ("Wrong?") | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
 | Markdown / Slack / email export | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
 | Export provenance and confidence meaning | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
-| Web UI at `/ui/` | Partial | Manually checked in Chromium against the live API; no automated browser test |
-| AI providers (Anthropic, Ollama, OpenAI) | Partial | Provider switch and status endpoint exist; only `mock` runs in CI. Ollama was measured separately below |
+| Web UI (sign-up, setup, reports, paste) | Partial | Driven end to end in Chromium against the live API; Slack-connected screens not yet run against a live workspace |
+| AI providers (Anthropic, Ollama, OpenAI) | Partial | Provider switch and status endpoint exist; only `rules` runs in CI. Ollama was measured separately below |
 | Slack OAuth | Partial | [`tests/test_oauth.py`](tests/test_oauth.py); not verified against a live workspace here |
 | Slack channel sync | Partial | [`tests/test_slack_service.py`](tests/test_slack_service.py); not verified against a live workspace |
 | Send report to Slack | Partial | Missing-token path tested; not sent to a live channel in this environment |
@@ -90,12 +117,12 @@ Raw results are committed as [`eval/results.json`](eval/results.json) and [`eval
 
 | `AI_PROVIDER` | Key required | Default model | Behaviour |
 | --- | --- | --- | --- |
-| `mock` (default) | No | none | Deterministic rule extraction; no network calls |
+| `rules` (default) | No | none | Deterministic rule extraction; no network calls |
 | `anthropic` | `AI_API_KEY` | `claude-3-5-sonnet-20241022` | Live Messages API call |
 | `ollama` | No | `llama2` | Local OpenAI-compatible endpoint; reports fail if the server is down |
 | `openai` | `AI_API_KEY` | `gpt-4o-mini` | OpenAI or compatible endpoint |
 
-If a cloud provider is selected without `AI_API_KEY`, the app does **not** silently call it and does **not** return empty stub data. It falls back to the rule extractor and reports `provider: "mock"` with the reason. The demo endpoint also falls back to rules if a live call fails, and includes a warning in the response.
+If a cloud provider is selected without `AI_API_KEY`, the app does **not** silently call it and does **not** return empty stub data. It falls back to the rule extractor and reports `provider: "rules"` with the reason. Pasted-text and channel reports also fall back to rules if a live call fails, and includes a warning in the response.
 
 ## Provenance and confidence
 
@@ -136,8 +163,8 @@ Database tables are created on startup. Existing SQLite databases get the new `r
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:8000` | Comma-separated allowed origins |
 | `DEBUG` | `false` | Debug mode |
 | `APP_NAME` | `Auto-Reporter` | Application name |
-| `SLACK_BOT_TOKEN` | empty | Bot token for the CLI and Slack posting without OAuth |
-| `SLACK_CHANNEL_ID` | empty | Default channel for the CLI and posting |
+| `SLACK_BOT_TOKEN` | empty | Bot token for the standalone CLI only (the web app uses each organization's OAuth token) |
+| `SLACK_CHANNEL_ID` | empty | Default channel for the standalone CLI only |
 | `SLACK_CHANNEL_NAME` | empty | Display name in CLI reports |
 | `SLACK_API_TIMEOUT` | `30.0` | Slack API timeout, seconds |
 | `SLACK_CLIENT_ID` | empty | Slack app client id for OAuth |
@@ -147,7 +174,7 @@ Database tables are created on startup. Existing SQLite databases get the new `r
 | `SLACK_SIGNING_SECRET` | empty | Webhook signature verification (not currently exercised) |
 | `TOKEN_ENCRYPTION_KEY` | empty | Fernet key for stored Slack tokens |
 | `OAUTH_STATE_TTL_SECONDS` | `600` | OAuth state lifetime |
-| `AI_PROVIDER` | `mock` | `mock`, `anthropic`, `ollama` or `openai` |
+| `AI_PROVIDER` | `rules` | `rules` (alias `mock`), `anthropic`, `ollama` or `openai` |
 | `AI_API_KEY` | empty | Required for Anthropic/OpenAI |
 | `AI_MODEL` | empty | Blank uses the provider default |
 | `AI_API_BASE_URL` | empty | Blank uses the provider default |
@@ -175,7 +202,7 @@ channels:read,channels:history,groups:read,groups:history,chat:write,users:read
 5. Start the server and open `/api/v1/auth/slack/install`.
 6. After the callback, tokens are encrypted with Fernet before storage.
 
-Posting a report uses `POST /api/v1/slack/post` with either `report_id` or `text`, plus an optional `channel`. Without a stored workspace token the endpoint returns a 400 explaining how to connect one.
+Posting a report uses `POST /api/v1/slack/post` with `report_id` or `text` and a `channel_id` from your organization's selected channels. Without a connected workspace it returns 409 with how to connect one.
 
 ## API
 
@@ -183,7 +210,12 @@ Posting a report uses `POST /api/v1/slack/post` with either `report_id` or `text
 | --- | --- | --- |
 | `GET` | `/health` | Service and database health |
 | `GET` | `/api/v1/ai/status` | Effective AI provider, model and fallback reason |
-| `POST` | `/api/v1/demo/report` | Generate and persist a report from pasted messages |
+| `POST` | `/api/v1/account/signup` | Create an account and organization (public) |
+| `POST` | `/api/v1/account/login` | Sign in (public) |
+| `POST` | `/api/v1/account/logout` | Sign out |
+| `GET` | `/api/v1/account/me` | Current account, organization and CSRF token |
+| `GET` | `/api/v1/account/setup` | Setup progress for the guided setup screen |
+| `POST` | `/api/v1/reports/from-text` | Generate and persist a report from pasted messages |
 | `POST` | `/api/v1/reports/daily` | Generate a daily report from synced Slack messages |
 | `POST` | `/api/v1/reports/weekly` | Generate a weekly report from synced Slack messages |
 | `GET` | `/api/v1/reports` | List reports |
@@ -215,7 +247,7 @@ flowchart LR
     Sync --> DB
     DB --> ReportGen[Report generator]
     ReportGen --> Rules[Rule extractor]
-    ReportGen --> AI[AI provider<br/>mock / Anthropic / Ollama / OpenAI]
+    ReportGen --> AI[AI provider<br/>rules / Anthropic / Ollama / OpenAI]
     Rules --> ReportGen
     AI --> ReportGen
     ReportGen --> DB
@@ -233,24 +265,22 @@ flowchart LR
 
 ## Web UI
 
-The UI at `/ui/` is a single dependency-free HTML file. It supports:
+The UI at `/ui/` is dependency-free HTML, CSS and JavaScript served from the same origin as the API, under a strict Content-Security-Policy. It has:
 
-- daily/weekly reports from a sample thread or a 220-message thread for scrolling and search checks;
-- confidence and source-message links on every item;
-- editing, reordering and deleting items before sharing;
-- done-state persisted through the API;
-- "Wrong?" corrections stored as evaluation data;
-- Markdown, Slack-message and email exports that carry the provenance line and per-item confidence;
-- posting to Slack once a workspace is connected;
-- a provider footer and an unmissable banner when output is rule-based or offline.
+- sign-in and account creation;
+- a guided setup: connect Slack, choose channels, sync, first report;
+- reports from a Slack channel or from pasted text, for the last 24 hours or 7 days;
+- a report history;
+- for each item: a quote of the source message, confidence, edit, reorder, delete, done and "Wrong?";
+- Markdown, Slack-text and email exports, and posting to one of your channels.
 
-When the backend is unreachable the UI keeps working in an "offline demo" mode and says clearly that the output is browser-generated and not saved.
+There is no sample data and no offline demo mode: everything shown comes from your account.
 
 ## Data and privacy
 
 - Synced messages, threads, reports, items, corrections and OAuth state are stored in the configured database (SQLite by default).
 - Slack tokens are encrypted at rest with Fernet when OAuth is used.
-- With `AI_PROVIDER=mock` (the default), no message content leaves the machine.
+- With `AI_PROVIDER=rules` (the default), no message content leaves the machine.
 - With a cloud provider, message content is sent to that provider when a report is generated. The UI shows which provider is active.
 - No telemetry is included.
 

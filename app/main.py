@@ -5,7 +5,8 @@ from pathlib import Path
 
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api import api_router
 from app.core.config import settings
@@ -43,9 +44,36 @@ app.add_middleware(
 
 app.include_router(api_router, prefix="/api/v1")
 
+# The UI is served from the same origin as the API, so the session cookie and
+# CSRF header work without cross-site configuration.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+        "form-action 'self' https://slack.com"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+}
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 web_dir = Path(__file__).parent.parent / "web"
 if not web_dir.exists():
     web_dir = Path(os.getcwd()) / "web"
+
+
+if (web_dir / "assets").exists():
+    app.mount("/ui/assets", StaticFiles(directory=str(web_dir / "assets")), name="ui-assets")
 
 
 @app.get("/ui")
@@ -57,9 +85,9 @@ async def serve_ui():
     return JSONResponse(status_code=404, content={"detail": "Web UI not found"})
 
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 async def root():
-    return {"message": "Auto-Reporter API", "version": "1.0.0", "status": "healthy"}
+    return RedirectResponse(url="/ui/")
 
 
 @app.get("/health")
