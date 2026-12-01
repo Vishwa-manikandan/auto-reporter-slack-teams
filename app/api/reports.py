@@ -1,10 +1,11 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.clock import utcnow
 from app.db.session import get_db
 from app.models.channel import Channel
 from app.models.correction import Correction
@@ -118,7 +119,7 @@ async def _generate(
     regenerate: bool,
 ) -> Dict[str, Any]:
     channel = _resolve_channel(db, workspace_id, channel_id)
-    end_time = datetime.utcnow()
+    end_time = utcnow()
     start_time = end_time - timedelta(days=1 if report_type == "daily" else 7)
 
     existing = (

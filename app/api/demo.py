@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.clock import utcnow
 from app.db.session import get_db
 from app.models.report import Report
 from app.models.report_item import ReportItem
@@ -58,9 +59,7 @@ class DemoReportRequest(BaseModel):
 
 
 def _dump(message: DemoMessage) -> Dict[str, Any]:
-    if hasattr(message, "model_dump"):
-        return message.model_dump()
-    return message.dict()
+    return message.model_dump()
 
 
 def _rule_items(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -168,7 +167,7 @@ async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends
     items.sort(key=lambda item: (item["msg_index"] if item["msg_index"] is not None else 10**6))
     summary = _summary(len(messages), items)
 
-    end_time = datetime.utcnow()
+    end_time = utcnow()
     start_time = end_time - timedelta(days=1 if payload.report_type == "daily" else 7)
     title = payload.title or f"{payload.report_type.capitalize()} report"
 

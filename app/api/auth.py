@@ -1,6 +1,6 @@
 import hashlib
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 from urllib.parse import urlencode
 
 import httpx
@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from app.core.clock import utcnow
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.oauth_state import OAuthState
@@ -28,7 +29,7 @@ async def slack_install(db: Session = Depends(get_db)):
 
     state = secrets.token_urlsafe(32)
     state_hash = _hash_state(state)
-    expires_at = datetime.utcnow() + timedelta(seconds=settings.OAUTH_STATE_TTL_SECONDS)
+    expires_at = utcnow() + timedelta(seconds=settings.OAUTH_STATE_TTL_SECONDS)
 
     oauth_state = OAuthState(state_hash=state_hash, expires_at=expires_at, used=False)
     db.add(oauth_state)
@@ -61,7 +62,7 @@ async def slack_callback(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Slack OAuth is not configured")
 
     state_hash = _hash_state(state)
-    now = datetime.utcnow()
+    now = utcnow()
     # Atomic consumption
     result = db.query(OAuthState).filter(
         OAuthState.state_hash == state_hash,

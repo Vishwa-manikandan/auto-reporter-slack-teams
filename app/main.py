@@ -1,5 +1,6 @@
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, status
@@ -13,7 +14,20 @@ from app.db.session import Base, check_db_connection, engine
 
 logger = logging.getLogger("auto_reporter")
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    import app.models  # noqa: F401  (registers models on Base.metadata)
+
+    Base.metadata.create_all(bind=engine)
+    applied = ensure_schema(engine)
+    if applied:
+        logger.info("Applied schema additions: %s", ", ".join(applied))
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Auto-Reporter API",
     description="Auto-Reporter for Slack Teams - status reports from Slack conversations",
     version="1.0.0",
@@ -60,13 +74,3 @@ async def health():
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"status": "unhealthy", "database": "error"},
     )
-
-
-@app.on_event("startup")
-async def startup_event():
-    import app.models  # noqa: F401  (registers models on Base.metadata)
-
-    Base.metadata.create_all(bind=engine)
-    applied = ensure_schema(engine)
-    if applied:
-        logger.info("Applied schema additions: %s", ", ".join(applied))

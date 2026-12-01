@@ -4,8 +4,9 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from app.core.clock import utcnow
 from app.models.message import Message
-from app.services.ai_provider import AIProviderFactory, AIProviderError
+from app.services.ai_provider import AIProviderError, AIProviderFactory
 
 
 class ReportGenerator:
@@ -42,7 +43,7 @@ class ReportGenerator:
         return result
 
     async def generate_daily_report(self, channel_id: int) -> Dict[str, Any]:
-        end_time = datetime.utcnow()
+        end_time = utcnow()
         start_time = end_time - timedelta(days=1)
         messages = self.prepare_messages_for_analysis(channel_id, start_time, end_time)
         prompt = """You are an expert Slack report generator. Analyze the messages and return a JSON object with keys: executive_summary, decisions, action_items, blockers, project_updates, important_discussions, follow_ups, source_references. Only include items with evidence from messages. Do not invent facts."""
@@ -62,7 +63,7 @@ class ReportGenerator:
             raise Exception(f"Report generation failed: {str(e)}")
 
     async def generate_weekly_report(self, channel_id: int) -> Dict[str, Any]:
-        end_time = datetime.utcnow()
+        end_time = utcnow()
         start_time = end_time - timedelta(days=7)
         messages = self.prepare_messages_for_analysis(channel_id, start_time, end_time)
         prompt = """You are an expert Slack report generator. Analyze messages from the past week and return a JSON object with keys: executive_summary, decisions, action_items, blockers, project_updates, important_discussions, follow_ups, source_references. Focus on themes and trends. Only include items with evidence."""

@@ -1,7 +1,7 @@
 from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
-from datetime import datetime
 
+from app.core.clock import utcnow
 from app.db.base import Base
 
 
@@ -21,7 +21,7 @@ class ReportItem(Base):
     confidence = Column(Float, nullable=True)
     position = Column(Integer, nullable=False, default=0, server_default="0")
     source_references = Column(JSON, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     report = relationship("Report", back_populates="items")

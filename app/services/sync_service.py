@@ -1,14 +1,14 @@
 import asyncio
-from datetime import datetime
-from typing import List, Dict, Any
+from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
+from app.core.clock import utcnow
 from app.models.channel import Channel
 from app.models.message import Message
 from app.models.sync_state import SyncState
 from app.models.workspace import Workspace
-from app.services.slack_service import SlackService, SlackServiceFactory, SlackRateLimitError, SlackAuthError
+from app.services.slack_service import SlackAuthError, SlackRateLimitError, SlackService, SlackServiceFactory
 
 
 class SyncService:
@@ -51,7 +51,7 @@ class SyncService:
                 # Update checkpoint to latest ts
                 latest_ts = messages[0].get("ts") if messages else sync_state.last_sync_ts
                 sync_state.last_sync_ts = latest_ts
-            sync_state.synced_at = datetime.utcnow()
+            sync_state.synced_at = utcnow()
             self.db.commit()
         except Exception:
             self.db.rollback()

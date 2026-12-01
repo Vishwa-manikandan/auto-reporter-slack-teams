@@ -9,13 +9,17 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Install dependencies
@@ -27,6 +31,11 @@ jobs:
       - name: Lint
         run: ruff check app eval tests
 
+      - name: Dependency audit
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+
       - name: Unit tests
         run: python -m pytest -q
 
@@ -36,5 +45,5 @@ jobs:
       - name: Upload evaluation results
         uses: actions/upload-artifact@v4
         with:
-          name: eval-results
+          name: eval-results-py${{ matrix.python-version }}
           path: eval/results.json

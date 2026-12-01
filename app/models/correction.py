@@ -1,7 +1,6 @@
-from datetime import datetime
-
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 
+from app.core.clock import utcnow
 from app.db.base import Base
 
 
@@ -14,4 +13,4 @@ class Correction(Base):
     report_item_id = Column(Integer, ForeignKey("report_items.id"), nullable=False, index=True)
     verdict = Column(String, nullable=False)  # wrong | ok
     note = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
