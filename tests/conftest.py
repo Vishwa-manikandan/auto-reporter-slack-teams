@@ -1,4 +1,5 @@
 import itertools
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,7 +24,13 @@ def _test_settings(monkeypatch):
 
 @pytest.fixture()
 def session_factory(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}", connect_args={"check_same_thread": False})
+    # Set TEST_DATABASE_URL (e.g. a throwaway Postgres) to run the suite against it.
+    url = os.environ.get("TEST_DATABASE_URL")
+    if url:
+        engine = create_engine(url)
+        Base.metadata.drop_all(bind=engine)
+    else:
+        engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(bind=engine)
     factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

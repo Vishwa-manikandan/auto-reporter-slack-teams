@@ -1,4 +1,4 @@
-"""Generate a report from pasted messages, without needing a live Slack app.
+"""Generate a report from messages the customer pastes in (no Slack sync needed).
 
 This is what the web UI at /ui/ calls. It exists so the product can be
 demonstrated and evaluated end to end: the report is persisted like any other,
@@ -56,7 +56,6 @@ class DemoReportRequest(BaseModel):
     messages: List[DemoMessage] = Field(min_length=1, max_length=500)
     report_type: str = "daily"
     title: Optional[str] = None
-    provider: Optional[str] = None
 
 
 def _dump(message: DemoMessage) -> Dict[str, Any]:
@@ -139,8 +138,8 @@ def _summary(messages: int, items: List[Dict[str, Any]]) -> str:
     return f"{messages} messages analysed: " + ", ".join(parts) + "."
 
 
-@router.post("/report")
-async def generate_demo_report(
+@router.post("")
+async def generate_report_from_text(
     payload: DemoReportRequest, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
 ):
     if payload.report_type not in ("daily", "weekly"):
@@ -154,7 +153,7 @@ async def generate_demo_report(
 
     if mode == "ai":
         try:
-            provider = AIProviderFactory.create(payload.provider or status["provider"])
+            provider = AIProviderFactory.create(status["provider"])
             raw = await provider.generate(
                 [{"index": index, "user": m.get("user"), "text": m.get("text")} for index, m in enumerate(messages)],
                 AI_PROMPT,

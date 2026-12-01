@@ -43,7 +43,7 @@ def test_every_api_route_requires_sign_in(anon_client, method, path):
 
 
 def test_reports_are_invisible_to_other_organizations(client, make_client):
-    report_id = client.post("/api/v1/demo/report", json=PAYLOAD).json()["report_id"]
+    report_id = client.post("/api/v1/reports/from-text", json=PAYLOAD).json()["report_id"]
     item_id = client.get(f"/api/v1/reports/{report_id}").json()["items"][0]["id"]
     rival = make_client("Rival")
 

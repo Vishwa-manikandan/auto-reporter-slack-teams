@@ -31,7 +31,8 @@ class Settings(BaseSettings):
     OAUTH_STATE_TTL_SECONDS: int = 600
 
     # AI
-    AI_PROVIDER: str = "mock"
+    # rules = built-in deterministic extractor (no API key); or anthropic | openai | ollama
+    AI_PROVIDER: str = "rules"
     AI_API_KEY: str = ""
     AI_MODEL: str = ""
     AI_API_BASE_URL: str = ""

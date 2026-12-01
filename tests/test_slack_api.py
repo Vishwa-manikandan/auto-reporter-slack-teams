@@ -118,7 +118,7 @@ def test_post_report_to_selected_channel(client, session_factory, fernet_key, sl
     db.close()
 
     report = client.post(
-        "/api/v1/demo/report", json={"messages": [{"user": "a", "text": "We are blocked on the deploy."}]}
+        "/api/v1/reports/from-text", json={"messages": [{"user": "a", "text": "We are blocked on the deploy."}]}
     ).json()
     service.client.chat_postMessage.return_value = {"ok": True, "ts": "1.2"}
     response = client.post("/api/v1/slack/post", json={"report_id": report["report_id"], "channel_id": channel_id})

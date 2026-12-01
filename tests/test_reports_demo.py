@@ -14,11 +14,11 @@ DEMO_PAYLOAD = {
 
 @pytest.fixture(autouse=True)
 def deterministic_settings(monkeypatch):
-    monkeypatch.setattr(settings, "AI_PROVIDER", "mock")
+    monkeypatch.setattr(settings, "AI_PROVIDER", "rules")
 
 
 def create_report(client):
-    response = client.post("/api/v1/demo/report", json=DEMO_PAYLOAD)
+    response = client.post("/api/v1/reports/from-text", json=DEMO_PAYLOAD)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -27,8 +27,8 @@ def test_ai_status_reports_mock_provider(client):
     response = client.get("/api/v1/ai/status")
     assert response.status_code == 200
     data = response.json()
-    assert data["provider"] == "mock"
-    assert data["requested_provider"] == "mock"
+    assert data["provider"] == "rules"
+    assert data["requested_provider"] == "rules"
     assert data["live"] is False
 
 
@@ -159,7 +159,7 @@ def test_slack_post_needs_a_channel(client):
 
 
 def test_demo_requires_messages(client):
-    response = client.post("/api/v1/demo/report", json={"messages": []})
+    response = client.post("/api/v1/reports/from-text", json={"messages": []})
     assert response.status_code == 422
 
 def test_exports_carry_provenance_and_confidence_meaning(client):
