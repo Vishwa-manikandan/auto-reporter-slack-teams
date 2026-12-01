@@ -20,6 +20,11 @@ def _test_settings(monkeypatch):
     # TestClient talks plain http, where browsers (and httpx) drop Secure cookies.
     monkeypatch.setattr(settings, "SESSION_COOKIE_SECURE", False)
     monkeypatch.setattr(settings, "ALLOW_SIGNUP", True)
+    monkeypatch.setattr(settings, "EMAIL_BACKEND", "console")
+    monkeypatch.setattr(settings, "REQUIRE_EMAIL_VERIFICATION", True)
+    from app.services import email_service
+
+    email_service.outbox.clear()
 
 
 @pytest.fixture()
@@ -55,7 +60,22 @@ def anon_client(session_factory):
         yield client
 
 
-def signup(client: TestClient, email: str | None = None, org: str = "Acme") -> dict:
+def last_token(kind: str, to: str | None = None) -> str:
+    """The token from the most recent emailed link of this kind ("verify", "reset", "invite")."""
+    import re
+
+    from app.services import email_service
+
+    for email in reversed(email_service.outbox):
+        if to and email.to != to.strip().lower():
+            continue
+        match = re.search(rf"#/{kind}\?token=([\w-]+)", email.text)
+        if match:
+            return match.group(1)
+    raise AssertionError(f"no {kind} email sent" + (f" to {to}" if to else ""))
+
+
+def signup(client: TestClient, email: str | None = None, org: str = "Acme", verify: bool = True) -> dict:
     email = email or f"user{next(_counter)}@example.com"
     response = client.post(
         "/api/v1/account/signup",
@@ -64,6 +84,11 @@ def signup(client: TestClient, email: str | None = None, org: str = "Acme") -> d
     assert response.status_code == 201, response.text
     data = response.json()
     client.headers["X-CSRF-Token"] = data["csrf_token"]
+    if verify:
+        # Confirm the address the way a customer does: with the link from the email.
+        confirmed = client.post("/api/v1/account/verify", json={"token": last_token("verify", email)})
+        assert confirmed.status_code == 200, confirmed.text
+        data["account"]["email_verified"] = True
     return data
 
 

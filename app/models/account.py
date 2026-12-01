@@ -32,6 +32,7 @@ class Account(Base):
     name = Column(String(120), nullable=False)
     password_hash = Column(String(255), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    email_verified_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
     last_login_at = Column(DateTime, nullable=True)
 
@@ -80,3 +81,37 @@ class LoginAttempt(Base):
     id = Column(Integer, primary_key=True, index=True)
     key = Column(String(300), index=True, nullable=False)  # "email:<addr>" or "ip:<addr>"
     created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class AccountToken(Base):
+    """Single-use emailed tokens (verify email, reset password). Only hashes are stored."""
+
+    __tablename__ = "account_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    purpose = Column(String(20), nullable=False)  # verify | reset
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+
+
+class Invitation(Base):
+    """An emailed invitation to join an organization."""
+
+    __tablename__ = "invitations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    email = Column(String(254), nullable=False, index=True)
+    role = Column(String(20), nullable=False, default="member")
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
+    invited_by_id = Column(Integer, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    accepted_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+    organization = relationship("Organization")
+    invited_by = relationship("Account")

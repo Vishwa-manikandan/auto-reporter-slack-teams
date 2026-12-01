@@ -15,8 +15,9 @@ def test_oauth_install_missing_config(client):
     try:
         config.settings.SLACK_CLIENT_ID = ""
         config.settings.SLACK_REDIRECT_URI = ""
-        response = client.get("/api/v1/auth/slack/install")
-        assert response.status_code == 400
+        response = client.get("/api/v1/auth/slack/install", follow_redirects=False)
+        assert response.status_code == 303
+        assert "reason=not_configured" in response.headers["location"]
     finally:
         config.settings.SLACK_CLIENT_ID = original_id
         config.settings.SLACK_REDIRECT_URI = original_uri

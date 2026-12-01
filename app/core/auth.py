@@ -36,6 +36,14 @@ class AuthContext:
     def organization_id(self) -> int:
         return self.organization.id
 
+    @property
+    def email_verified(self) -> bool:
+        return self.account.email_verified_at is not None
+
+    @property
+    def is_owner(self) -> bool:
+        return self.role == "owner"
+
 
 def _unauthorized(detail: str = "Sign in to continue") -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
@@ -80,3 +88,19 @@ def get_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext:
         db.commit()
 
     return AuthContext(session=session, account=account, organization=membership.organization, role=membership.role)
+
+
+def get_verified_auth(ctx: AuthContext = Depends(get_auth)) -> AuthContext:
+    """Like get_auth, but the account must have confirmed its email address."""
+    if settings.REQUIRE_EMAIL_VERIFICATION and not ctx.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Confirm your email address first. Check your inbox for the link, or send a new one.",
+        )
+    return ctx
+
+
+def require_owner(ctx: AuthContext = Depends(get_verified_auth)) -> AuthContext:
+    if not ctx.is_owner:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an owner of this organization can do that")
+    return ctx

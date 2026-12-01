@@ -24,6 +24,15 @@ async def lifespan(_app: FastAPI):
     applied = ensure_schema(engine)
     if applied:
         logger.info("Applied schema additions: %s", ", ".join(applied))
+    from app.services import email_service
+
+    if not email_service.delivery_configured():
+        logger.warning(
+            "EMAIL_BACKEND is not smtp: confirmation, reset and invitation emails are only written to this log. "
+            "Set EMAIL_BACKEND=smtp and SMTP_HOST before inviting real customers."
+        )
+    if settings.APP_BASE_URL.startswith("http://localhost"):
+        logger.warning("APP_BASE_URL is %s; links in emails will only work on this machine.", settings.APP_BASE_URL)
     yield
 
 

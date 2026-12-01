@@ -25,6 +25,24 @@ class Settings(BaseSettings):
     ALLOW_SIGNUP: bool = True
     LOGIN_MAX_FAILURES: int = 10
     LOGIN_WINDOW_MINUTES: int = 15
+    # Customers confirm their email before they can connect Slack or create reports.
+    REQUIRE_EMAIL_VERIFICATION: bool = True
+    VERIFY_TOKEN_TTL_HOURS: int = 48
+    RESET_TOKEN_TTL_MINUTES: int = 60
+    INVITE_TTL_DAYS: int = 7
+    # Public address of the app, used to build links in emails (no trailing slash).
+    APP_BASE_URL: str = "http://localhost:8000"
+
+    # Email. "smtp" sends real mail; "console" writes emails to the server log
+    # and is only for local development.
+    EMAIL_BACKEND: str = "console"
+    EMAIL_FROM: str = "Auto-Reporter <no-reply@localhost>"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    # starttls (port 587), ssl (port 465) or none
+    SMTP_SECURITY: str = "starttls"
 
     # OAuth
     TOKEN_ENCRYPTION_KEY: str = ""

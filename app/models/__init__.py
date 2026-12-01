@@ -1,6 +1,14 @@
 from app.db.session import Base
 from app.models.user import User
-from app.models.account import Account, AuthSession, LoginAttempt, Membership, Organization
+from app.models.account import (
+    Account,
+    AccountToken,
+    AuthSession,
+    Invitation,
+    LoginAttempt,
+    Membership,
+    Organization,
+)
 from app.models.workspace import Workspace
 from app.models.channel import Channel
 from app.models.message import Message
@@ -15,6 +23,8 @@ __all__ = [
     "Base",
     "User",
     "Account",
+    "AccountToken",
+    "Invitation",
     "AuthSession",
     "LoginAttempt",
     "Membership",

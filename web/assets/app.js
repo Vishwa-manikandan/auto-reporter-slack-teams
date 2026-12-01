@@ -78,10 +78,15 @@
       throw { status: 0, message: errorMessage(null, 0) };
     }).then(function (response) {
       return response.json().catch(function () { return null; }).then(function (data) {
-        if (response.status === 401 && path !== "/account/login") {
+        if (response.status === 401 && path !== "/account/login" && path !== "/account/password/change") {
           state.me = null;
           renderAuth("signin", "Your session ended. Sign in again.");
           throw { status: 401, message: "Signed out" };
+        }
+        if (response.status === 403 && data && typeof data.detail === "string" && data.detail.indexOf("Confirm your email") === 0 && state.me) {
+          state.me.account.email_verified = false;
+          renderVerifyGate();
+          throw { status: 401, message: data.detail };
         }
         if (!response.ok) throw { status: response.status, message: errorMessage(data, response.status) };
         return data;
@@ -117,6 +122,7 @@
         minlength: signup ? 10 : null
       }),
       signup ? h("p", { class: "hint", text: "At least 10 characters." }) : null,
+      signup ? null : h("p", { class: "small", style: "text-align:right;margin-top:-6px" }, h("a", { href: "#/forgot", text: "Forgot password?" })),
       h("div", { class: "field" }),
       h("button", { class: "primary", type: "submit", style: "width:100%", text: signup ? "Create account" : "Sign in" })
     );
@@ -132,8 +138,10 @@
       api("POST", signup ? "/account/signup" : "/account/login", payload)
         .then(function (me) {
           state.me = me;
-          location.hash = signup ? "#/setup" : (location.hash && location.hash !== "#/" ? location.hash : "#/reports");
-          route();
+          var back = location.hash && !isPublicRoute() && location.hash !== "#/" ? location.hash : "";
+          if (signup) back = "#/setup";
+          if (location.hash !== (back || "#/")) location.hash = back || "#/";
+          else route();
         })
         .catch(function (err) { done(); errorSlot.appendChild(alertBox("error", err.message)); });
     });
@@ -143,25 +151,211 @@
       h("button", { type: "button", role: "tab", "aria-selected": String(signup), text: "Create account", onclick: function () { renderAuth("signup"); } })
     );
 
-    set(appEl, 
+    authPage(
+      h("p", { class: "muted small", style: "margin-bottom:16px", text: "Turn your team's Slack conversations into status reports you can check and share." }),
+      tabs,
+      notice ? alertBox("warn", notice) : null,
+      errorSlot,
+      form);
+    if (location.hash && isPublicRoute()) history.replaceState(null, "", "/ui/");
+    var first = form.querySelector("input");
+    if (first) first.focus();
+  }
+
+  // A centered card for pages people see before (or without) signing in.
+  function authPage() {
+    var content = Array.prototype.slice.call(arguments);
+    set(appEl,
       h("div", { class: "auth" },
         h("div", { class: "auth-card" },
           h("div", { class: "brand" }, h("div", { class: "logo", "aria-hidden": "true", text: "A" }), h("h1", { text: "Auto-Reporter" })),
-          h("div", { class: "card" },
-            h("p", { class: "muted small", style: "margin-bottom:16px", text: "Turn your team's Slack conversations into status reports you can check and share." }),
-            tabs,
-            notice ? alertBox("warn", notice) : null,
-            errorSlot,
-            form)))
-    );
-    var first = form.querySelector("input");
-    if (first) first.focus();
+          h("div", { class: "card" }, content))));
+  }
+
+  function passwordField(id, label, autocomplete) {
+    return h("div", { class: "field" },
+      h("label", { for: id, text: label }),
+      h("input", { id: id, name: id, type: "password", required: true, minlength: 10, autocomplete: autocomplete || "new-password" }),
+      autocomplete === "current-password" ? null : h("p", { class: "hint", text: "At least 10 characters." }));
+  }
+
+  function hashParam(name) {
+    return new URLSearchParams(location.hash.split("?")[1] || "").get(name);
+  }
+
+  function isPublicRoute() {
+    return /^#\/(verify|reset|forgot|invite)(\?|$)/.test(location.hash);
+  }
+
+  function signedInHome() {
+    return h("a", { class: "button primary", href: "#/", style: "width:100%", text: state.me ? "Continue to Auto-Reporter" : "Sign in" });
+  }
+
+  // ------------------------------------------------- emailed links (public)
+
+  function renderVerifyLink() {
+    var token = hashParam("token");
+    authPage(h("h2", { text: "Confirming your email…" }));
+    api("POST", "/account/verify", { token: token || "" }).then(function (res) {
+      if (state.me && res.signed_in) state.me.account.email_verified = true;
+      authPage(
+        h("h2", { text: "Email confirmed" }),
+        h("p", { class: "muted", style: "margin:8px 0 16px", text: res.email + " is confirmed." + (res.signed_in || state.me ? "" : " Sign in to continue.") }),
+        signedInHome());
+    }).catch(function (err) {
+      authPage(
+        h("h2", { text: "We couldn't confirm your email" }),
+        alertBox("error", err.message),
+        h("p", { class: "muted small", style: "margin-bottom:16px", text: "Sign in and use \u201cSend a new link\u201d to get a fresh one." }),
+        signedInHome());
+    });
+  }
+
+  function renderForgot() {
+    var errorSlot = h("div");
+    var form = h("form", { novalidate: true },
+      h("div", { class: "field" },
+        h("label", { for: "email", text: "Email" }),
+        h("input", { id: "email", type: "email", required: true, autocomplete: "email" })),
+      h("button", { class: "primary", type: "submit", style: "width:100%", text: "Send reset link" }));
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      errorSlot.textContent = "";
+      var email = form.querySelector("#email").value.trim();
+      if (!email) { errorSlot.appendChild(alertBox("error", "Enter your email address.")); return; }
+      var done = busy(form.querySelector("button"), "Sending…");
+      api("POST", "/account/password/forgot", { email: email }).then(function () {
+        authPage(
+          h("h2", { text: "Check your email" }),
+          h("p", { class: "muted", style: "margin:8px 0 16px", text: "If " + email + " has an account, we've sent a link to reset the password. It expires in an hour." }),
+          h("a", { class: "button", href: "#/", style: "width:100%", text: "Back to sign in" }));
+      }).catch(function (err) { done(); errorSlot.appendChild(alertBox("error", err.message)); });
+    });
+    authPage(
+      h("h2", { text: "Reset your password" }),
+      h("p", { class: "muted small", style: "margin:6px 0 16px", text: "Enter the email you sign in with and we'll send you a link." }),
+      errorSlot, form,
+      h("p", { class: "small", style: "margin-top:14px;text-align:center" }, h("a", { href: "#/", text: "Back to sign in" })));
+    form.querySelector("input").focus();
+  }
+
+  function renderReset() {
+    var token = hashParam("token") || "";
+    var errorSlot = h("div");
+    var form = h("form", { novalidate: true },
+      passwordField("password", "New password"),
+      passwordField("confirm", "Type it again"),
+      h("button", { class: "primary", type: "submit", style: "width:100%", text: "Save new password" }));
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      errorSlot.textContent = "";
+      var password = form.querySelector("#password").value;
+      if (password !== form.querySelector("#confirm").value) { errorSlot.appendChild(alertBox("error", "The two passwords don't match.")); return; }
+      var done = busy(form.querySelector("button"), "Saving…");
+      api("POST", "/account/password/reset", { token: token, password: password }).then(function (res) {
+        if (res.signed_in) state.me = res;
+        toast("Password changed. You're signed in.");
+        location.hash = "#/";
+        if (!res.signed_in) renderAuth("signin");
+      }).catch(function (err) {
+        done();
+        errorSlot.appendChild(alertBox("error", err.message));
+        if (err.status === 400 || err.status === 410) errorSlot.appendChild(h("p", { class: "small" }, h("a", { href: "#/forgot", text: "Get a new reset link" })));
+      });
+    });
+    authPage(h("h2", { text: "Choose a new password" }),
+      h("p", { class: "muted small", style: "margin:6px 0 16px", text: "You'll be signed out everywhere else." }),
+      errorSlot, form);
+    form.querySelector("input").focus();
+  }
+
+  function renderInvite() {
+    var token = hashParam("token") || "";
+    authPage(h("p", { class: "muted", text: "Loading invitation…" }));
+    api("GET", "/account/invites/" + encodeURIComponent(token)).then(function (invite) {
+      var intro = h("p", { class: "muted", style: "margin:8px 0 16px",
+        text: (invite.invited_by || "Someone") + " invited " + invite.email + " to join " + invite.organization + " as " + (invite.role === "owner" ? "an owner" : "a member") + "." });
+      var errorSlot = h("div");
+
+      function accept(payload, button) {
+        var done = busy(button, "Joining…");
+        api("POST", "/account/invites/accept", Object.assign({ token: token }, payload)).then(function (me) {
+          state.me = me;
+          toast("Welcome to " + me.organization.name + ".");
+          location.hash = "#/reports";
+        }).catch(function (err) { done(); errorSlot.appendChild(alertBox("error", err.message)); });
+      }
+
+      if (!invite.has_account) {
+        var form = h("form", { novalidate: true },
+          h("div", { class: "field" }, h("label", { for: "name", text: "Your name" }), h("input", { id: "name", type: "text", required: true, maxlength: 120, autocomplete: "name" })),
+          passwordField("password", "Choose a password"),
+          h("button", { class: "primary", type: "submit", style: "width:100%", text: "Join " + invite.organization }));
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          errorSlot.textContent = "";
+          accept({ name: form.querySelector("#name").value, password: form.querySelector("#password").value }, form.querySelector("button"));
+        });
+        authPage(h("h2", { text: "Join " + invite.organization }), intro, errorSlot, form);
+        form.querySelector("input").focus();
+      } else if (invite.signed_in_as === invite.email) {
+        var join = h("button", { type: "button", class: "primary", style: "width:100%", text: "Join " + invite.organization });
+        join.addEventListener("click", function () { errorSlot.textContent = ""; accept({}, join); });
+        authPage(h("h2", { text: "Join " + invite.organization }), intro, errorSlot, join);
+      } else {
+        authPage(h("h2", { text: "Join " + invite.organization }), intro,
+          alertBox("warn", invite.signed_in_as
+            ? "You're signed in as " + invite.signed_in_as + ". Sign out, then sign in as " + invite.email + " and open the link again."
+            : "You already have an account. Sign in as " + invite.email + ", then open the link from the email again."),
+          state.me ? h("button", { type: "button", style: "width:100%", text: "Sign out", onclick: signOut })
+            : h("button", { type: "button", class: "primary", style: "width:100%", text: "Sign in", onclick: function () {
+              sessionStorageSet("after_signin", location.hash); renderAuth("signin");
+            } }));
+      }
+    }).catch(function (err) {
+      authPage(h("h2", { text: "Invitation not available" }), alertBox("error", err.message), signedInHome());
+    });
+  }
+
+  function sessionStorageSet(key, value) { try { sessionStorage.setItem(key, value); } catch (e) { /* private mode */ } }
+  function sessionStorageTake(key) {
+    try { var v = sessionStorage.getItem(key); sessionStorage.removeItem(key); return v; } catch (e) { return null; }
+  }
+
+  // ------------------------------------------------- confirm your email gate
+
+  function renderVerifyGate() {
+    var resend = h("button", { type: "button", class: "primary", style: "width:100%", text: "Send a new link" });
+    var status = h("div");
+    resend.addEventListener("click", function () {
+      var done = busy(resend, "Sending…");
+      api("POST", "/account/verify/resend").then(function (res) {
+        done();
+        if (res.already_verified) { state.me.account.email_verified = true; route(); return; }
+        set(status, alertBox("ok", "Sent to " + res.sent_to + ". The newest link is the one that works."));
+      }).catch(function (err) { done(); if (err.status !== 401) set(status, alertBox("error", err.message)); });
+    });
+    var check = h("button", { type: "button", style: "width:100%;margin-top:8px", text: "I've confirmed it" });
+    check.addEventListener("click", function () {
+      api("GET", "/account/me").then(function (me) {
+        state.me = me;
+        if (me.account.email_verified) route();
+        else set(status, alertBox("warn", "Not confirmed yet. Open the link in the email we sent to " + me.account.email + "."));
+      }).catch(function () {});
+    });
+    authPage(
+      h("h2", { text: "Confirm your email" }),
+      h("p", { class: "muted", style: "margin:8px 0 16px", text: "We sent a link to " + state.me.account.email + ". Open it to finish setting up. Check your spam folder if you don't see it." }),
+      status, resend, check,
+      h("p", { class: "small muted", style: "margin-top:16px;text-align:center" }, "Wrong address? ",
+        h("button", { type: "button", class: "link", text: "Sign out", onclick: signOut }), " and create the account again."));
   }
 
   function signOut() {
     api("POST", "/account/logout").catch(function () {}).then(function () {
       state.me = null;
-      location.hash = "";
+      // Clear the address without a hashchange, which would render the page a second time.
+      history.replaceState(null, "", "/ui/");
       renderAuth("signin");
     });
   }
@@ -171,8 +365,25 @@
   var NAV = [
     { hash: "#/reports", label: "Reports" },
     { hash: "#/new", label: "New report" },
-    { hash: "#/setup", label: "Setup" }
+    { hash: "#/setup", label: "Setup" },
+    { hash: "#/team", label: "Team" }
   ];
+
+  function orgSwitcher() {
+    var orgs = state.me.organizations || [];
+    if (orgs.length < 2) return h("div", { class: "org", text: state.me.organization.name });
+    var select = h("select", { class: "org-select", "aria-label": "Organization" }, orgs.map(function (o) {
+      return h("option", { value: o.id, selected: o.id === state.me.organization.id, text: o.name });
+    }));
+    select.addEventListener("change", function () {
+      api("POST", "/account/switch", { organization_id: Number(select.value) }).then(function (me) {
+        state.me = me;
+        toast("Switched to " + me.organization.name + ".");
+        if (location.hash === "#/reports") route(); else location.hash = "#/reports";
+      }).catch(function (err) { if (err.status !== 401) toast(err.message, true); });
+    });
+    return select;
+  }
 
   function shell(active, content) {
     var nav = h("nav", { "aria-label": "Main" }, NAV.map(function (item) {
@@ -182,10 +393,10 @@
       h("header", { class: "topbar" },
         h("div", { class: "topbar-inner" },
           h("div", { class: "brand" }, h("div", { class: "logo", "aria-hidden": "true", text: "A" }),
-            h("div", null, h("strong", { text: "Auto-Reporter" }), h("div", { class: "org", text: state.me.organization.name }))),
+            h("div", null, h("strong", { text: "Auto-Reporter" }), orgSwitcher())),
           nav,
           h("div", { class: "user" },
-            h("span", { class: "muted", text: state.me.account.email }),
+            h("a", { href: "#/account", class: "muted", "aria-current": active === "#/account" ? "page" : null, text: state.me.account.name }),
             h("button", { type: "button", class: "ghost", text: "Sign out", onclick: signOut })))),
       h("main", null, content)
     );
@@ -205,8 +416,9 @@
     var body = h("div", null, h("p", { class: "muted", text: "Loading your setup…" }));
     shell("#/setup", [pageHead("Set up Auto-Reporter", "Four steps to your first report from Slack."), body]);
 
-    var params = new URLSearchParams(location.hash.split("?")[1] || "");
-    var notice = params.get("slack") === "connected" ? alertBox("ok", "Slack is connected.") : null;
+    var notice = null;
+    if (hashParam("slack") === "connected") notice = alertBox("ok", "Slack is connected. Now choose the channels to report on.");
+    else if (hashParam("slack") === "error") notice = alertBox("error", SLACK_ERRORS[hashParam("reason")] || SLACK_ERRORS.slack_error);
 
     api("GET", "/account/setup").then(function (setup) {
       state.setup = setup;
@@ -225,15 +437,22 @@
 
       var connectChildren;
       if (connected) {
-        connectChildren = h("p", { class: "muted", text: "Connected to " + (setup.workspace_name || "your Slack workspace") + "." });
+        connectChildren = [h("p", { class: "muted", text: "Connected to " + (setup.workspace_name || "your Slack workspace") + "." }),
+          setup.role === "owner" ? h("button", { type: "button", class: "link small", text: "Disconnect Slack", onclick: function () {
+            if (!window.confirm("Disconnect Slack? Reports you already made are kept, but nothing new will sync until you connect again.")) return;
+            api("POST", "/auth/workspaces/" + setup.workspace_id + "/disconnect").then(function () { toast("Slack disconnected."); renderSetup(); })
+              .catch(function (err) { if (err.status !== 401) toast(err.message, true); });
+          } }) : null];
       } else if (!setup.slack_app_configured) {
         connectChildren = [
           h("p", { class: "muted", text: "Your administrator needs to add the Slack app credentials to the server before you can connect." }),
           h("p", { class: "hint", text: "Set SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, SLACK_REDIRECT_URI and TOKEN_ENCRYPTION_KEY. Until then you can still paste a conversation under New report." })
         ];
+      } else if (setup.role !== "owner") {
+        connectChildren = h("p", { class: "muted", text: "Ask an owner of " + state.me.organization.name + " to connect Slack. You'll be able to choose channels once it's connected." });
       } else {
         connectChildren = [
-          h("p", { class: "muted", text: "Allow Auto-Reporter to read the channels you choose and post reports. You can disconnect at any time." }),
+          h("p", { class: "muted", text: "Allow Auto-Reporter to read the channels you choose and post reports. You'll approve this on Slack's own page, and you can disconnect at any time." }),
           h("a", { class: "button primary", href: "/api/v1/auth/slack/install", text: "Connect Slack" })
         ];
       }
@@ -587,11 +806,169 @@
     load();
   }
 
+  // ------------------------------------------------------------------ team
+
+  function renderTeam() {
+    var body = h("div", null, h("p", { class: "muted", text: "Loading your team…" }));
+    shell("#/team", [pageHead("Team", "Everyone here sees the same Slack connection and reports."), body]);
+
+    api("GET", "/team").then(function (team) {
+      var memberRows = team.members.map(function (m) {
+        var roleCell;
+        if (team.can_manage) {
+          var roleSelect = h("select", { "aria-label": "Role for " + m.name, style: "width:auto" },
+            h("option", { value: "member", selected: m.role === "member", text: "Member" }),
+            h("option", { value: "owner", selected: m.role === "owner", text: "Owner" }));
+          roleSelect.addEventListener("change", function () {
+            api("PATCH", "/team/members/" + m.id, { role: roleSelect.value })
+              .then(function () { toast(m.name + " is now " + (roleSelect.value === "owner" ? "an owner." : "a member.")); renderTeam(); })
+              .catch(function (err) { if (err.status !== 401) { toast(err.message, true); renderTeam(); } });
+          });
+          roleCell = roleSelect;
+        } else {
+          roleCell = h("span", { class: "pill", text: m.role === "owner" ? "Owner" : "Member" });
+        }
+        return h("tr", null,
+          h("td", null, h("div", { text: m.name + (m.is_you ? " (you)" : "") }), h("div", { class: "muted small", text: m.email })),
+          h("td", null, roleCell),
+          h("td", { style: "text-align:right" }, team.can_manage && !m.is_you ? h("button", { type: "button", class: "danger", text: "Remove", onclick: function () {
+            if (!window.confirm("Remove " + m.name + " from " + state.me.organization.name + "? They'll be signed out of it right away.")) return;
+            api("DELETE", "/team/members/" + m.id).then(function () { toast(m.name + " was removed."); renderTeam(); })
+              .catch(function (err) { if (err.status !== 401) toast(err.message, true); });
+          } }) : null));
+      });
+
+      var members = h("div", { class: "card" }, h("h2", { style: "margin-bottom:8px", text: "Members" }),
+        h("table", null, h("thead", null, h("tr", null, h("th", { text: "Person" }), h("th", { text: "Role" }), h("th", null, h("span", { class: "sr-only", text: "Actions" })))), h("tbody", null, memberRows)));
+
+      if (!team.can_manage) {
+        set(body, members, h("p", { class: "hint", style: "margin-top:12px", text: "Only owners can invite people or change roles." }));
+        return;
+      }
+
+      var result = h("div");
+      var form = h("form", { class: "row", novalidate: true },
+        h("div", { style: "flex:1;min-width:200px" }, h("label", { for: "invite-email", class: "sr-only", text: "Email" }),
+          h("input", { id: "invite-email", type: "email", placeholder: "name@company.com", required: true, autocomplete: "off" })),
+        h("label", { for: "invite-role", class: "sr-only", text: "Role" }),
+        h("select", { id: "invite-role", style: "width:auto" }, h("option", { value: "member", text: "Member" }), h("option", { value: "owner", text: "Owner" })),
+        h("button", { type: "submit", class: "primary", text: "Send invite" }));
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        result.textContent = "";
+        var email = form.querySelector("#invite-email").value.trim();
+        if (!email) { set(result, alertBox("error", "Enter an email address.")); return; }
+        var done = busy(form.querySelector("button"), "Sending…");
+        api("POST", "/team/invites", { email: email, role: form.querySelector("#invite-role").value }).then(function (res) {
+          done();
+          form.reset();
+          renderInvites();
+          if (res.link) {
+            var linkInput = h("input", { type: "text", readonly: true, value: res.link, "aria-label": "Invitation link" });
+            set(result, alertBox(res.email_sent ? "warn" : "error", res.email_sent
+                ? "Email delivery isn't set up on this server, so send " + res.email + " this link yourself. It works once and expires in 7 days."
+                : "We couldn't email " + res.email + ". Send them this link yourself. It works once and expires in 7 days."),
+              h("div", { class: "row" }, h("div", { style: "flex:1;min-width:200px" }, linkInput),
+                h("button", { type: "button", text: "Copy", onclick: function () {
+                  navigator.clipboard.writeText(res.link).then(function () { toast("Link copied."); }, function () { linkInput.select(); toast("Press Ctrl+C (Cmd+C) to copy."); });
+                } })));
+          } else {
+            set(result, alertBox("ok", "Invitation sent to " + res.email + "."));
+          }
+        }).catch(function (err) { done(); if (err.status !== 401) set(result, alertBox("error", err.message)); });
+      });
+
+      var invitesArea = h("div");
+      function renderInvites() {
+        api("GET", "/team").then(function (fresh) {
+          if (!fresh.invites.length) { set(invitesArea, h("p", { class: "muted small", text: "No pending invitations." })); return; }
+          set(invitesArea, h("table", null, h("tbody", null, fresh.invites.map(function (i) {
+            return h("tr", null,
+              h("td", null, h("div", { text: i.email }), h("div", { class: "muted small", text: (i.role === "owner" ? "Owner" : "Member") + " · expires " + formatDate(i.expires_at) })),
+              h("td", { style: "text-align:right" }, h("button", { type: "button", text: "Cancel", onclick: function () {
+                api("DELETE", "/team/invites/" + i.id).then(function () { toast("Invitation cancelled."); renderInvites(); })
+                  .catch(function (err) { if (err.status !== 401) toast(err.message, true); });
+              } })));
+          }))));
+        }).catch(function () {});
+      }
+      renderInvites();
+
+      set(body,
+        h("div", { class: "card" }, h("h2", { style: "margin-bottom:4px", text: "Invite people" }),
+          h("p", { class: "muted small", style: "margin-bottom:12px", text: "Owners can connect Slack and manage the team. Members can create, edit and share reports." }),
+          form, result,
+          h("h3", { style: "margin:18px 0 6px", text: "Pending invitations" }), invitesArea),
+        members);
+    }).catch(function (err) { if (err.status !== 401) set(body, alertBox("error", err.message)); });
+  }
+
+  // --------------------------------------------------------------- account
+
+  function renderAccount() {
+    var me = state.me;
+    var nameStatus = h("div");
+    var nameForm = h("form", { novalidate: true },
+      h("div", { class: "field" }, h("label", { for: "acct-name", text: "Name" }),
+        h("input", { id: "acct-name", type: "text", maxlength: 120, value: me.account.name, autocomplete: "name" })),
+      h("div", { class: "field" }, h("label", { text: "Email" }),
+        h("p", null, me.account.email, " ", h("span", { class: "pill", text: me.account.email_verified ? "Confirmed" : "Not confirmed" }))),
+      h("button", { type: "submit", text: "Save" }));
+    nameForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var done = busy(nameForm.querySelector("button"), "Saving…");
+      api("PATCH", "/account/profile", { name: nameForm.querySelector("#acct-name").value }).then(function (res) {
+        done(); state.me = res; toast("Saved."); renderAccount();
+      }).catch(function (err) { done(); if (err.status !== 401) set(nameStatus, alertBox("error", err.message)); });
+    });
+
+    var pwStatus = h("div");
+    var pwForm = h("form", { novalidate: true },
+      passwordField("current", "Current password", "current-password"),
+      passwordField("next", "New password"),
+      h("button", { type: "submit", text: "Change password" }));
+    pwForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      pwStatus.textContent = "";
+      var done = busy(pwForm.querySelector("button"), "Saving…");
+      api("POST", "/account/password/change", { current_password: pwForm.querySelector("#current").value, new_password: pwForm.querySelector("#next").value })
+        .then(function () { done(); pwForm.reset(); set(pwStatus, alertBox("ok", "Password changed. Other browsers were signed out.")); })
+        .catch(function (err) { done(); set(pwStatus, alertBox("error", err.message)); });
+    });
+
+    shell("#/account", [pageHead("Your account", null),
+      h("div", { class: "cols" },
+        h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Profile" }), nameStatus, nameForm),
+        h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Password" }), pwStatus, pwForm))]);
+  }
+
   // ----------------------------------------------------------------- router
 
+  var SLACK_ERRORS = {
+    denied: "Slack wasn't connected because the request was cancelled on Slack's page. Try again when you're ready.",
+    expired: "That Slack sign-in took too long. Click Connect Slack to try again.",
+    invalid_state: "That Slack sign-in link was already used or didn't come from this browser. Click Connect Slack to try again.",
+    other_org: "That Slack workspace is already connected to a different Auto-Reporter organization. Disconnect it there first.",
+    not_configured: "Slack isn't set up on this server yet. Your administrator needs to add the Slack app credentials.",
+    not_allowed: "Only an owner who has confirmed their email can connect Slack.",
+    signed_out: "You were signed out while connecting Slack. Sign in and try again.",
+    slack_unreachable: "We couldn't reach Slack. Try again in a minute.",
+    slack_error: "Slack didn't accept the connection. Try again, and check that the Slack app's redirect URL matches this server."
+  };
+
   function route() {
-    if (!state.me) return;
     var path = location.hash.replace(/^#/, "").split("?")[0] || "/";
+    // Links from emails work whether or not this browser is signed in.
+    if (path === "/verify") return renderVerifyLink();
+    if (path === "/reset") return renderReset();
+    if (path === "/forgot") return renderForgot();
+    if (path === "/invite") return renderInvite();
+    if (!state.me) return renderAuth("signin");
+    var resume = sessionStorageTake("after_signin");
+    if (resume) { location.hash = resume; return; }
+    if (state.me.verification_required && !state.me.account.email_verified) return renderVerifyGate();
+    if (path === "/team") return renderTeam();
+    if (path === "/account") return renderAccount();
     var match = path.match(/^\/reports\/(\d+)$/);
     if (match) return renderReport(match[1]);
     if (path === "/setup") return renderSetup();
@@ -605,16 +982,19 @@
 
   window.addEventListener("hashchange", route);
 
-  // Slack OAuth returns to /ui/?slack=connected; carry that into the setup screen.
-  if (new URLSearchParams(location.search).get("slack") === "connected") {
-    history.replaceState(null, "", "/ui/#/setup?slack=connected");
+  // Slack OAuth returns to /ui/?slack=connected (or slack=error&reason=...);
+  // carry that into the setup screen.
+  var query = new URLSearchParams(location.search);
+  if (query.get("slack")) {
+    var carry = new URLSearchParams({ slack: query.get("slack") });
+    if (query.get("reason")) carry.set("reason", query.get("reason"));
+    history.replaceState(null, "", "/ui/#/setup?" + carry.toString());
   }
 
   fetch("/api/v1/account/me", { credentials: "same-origin", headers: { Accept: "application/json" } })
     .then(function (response) { return response.ok ? response.json() : null; })
     .catch(function () { return null; })
     .then(function (me) {
-      if (!me) { renderAuth("signin"); return; }
       state.me = me;
       route();
     });

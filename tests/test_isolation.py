@@ -12,7 +12,18 @@ from app.models.message import Message
 from app.models.oauth_state import OAuthState
 from app.models.workspace import Workspace
 
-PUBLIC = {("POST", "/api/v1/account/signup"), ("POST", "/api/v1/account/login")}
+# Public by design: signing up/in, and links people open from emails, which are
+# authorized by the token in them. The Slack callback redirects instead of 401.
+PUBLIC = {
+    ("POST", "/api/v1/account/signup"),
+    ("POST", "/api/v1/account/login"),
+    ("POST", "/api/v1/account/verify"),
+    ("POST", "/api/v1/account/password/forgot"),
+    ("POST", "/api/v1/account/password/reset"),
+    ("GET", "/api/v1/account/invites/{token}"),
+    ("POST", "/api/v1/account/invites/accept"),
+    ("GET", "/api/v1/auth/slack/callback"),
+}
 PAYLOAD = {"messages": [{"user": "alice", "text": "We're blocked on the staging cert."}], "title": "Private"}
 
 
@@ -35,10 +46,14 @@ def test_route_list_is_complete():
 
 @pytest.mark.parametrize("method, path", ROUTES)
 def test_every_api_route_requires_sign_in(anon_client, method, path):
-    if (method, path) in PUBLIC:
-        pytest.skip("public by design")
     url = re.sub(r"\{[^}]+\}", "1", path)
     response = anon_client.request(method, url, follow_redirects=False)
+    if (method, path) in PUBLIC:
+        # Reachable without a session, but never succeeds without valid input.
+        assert response.status_code in (303, 404, 422), f"{method} {path} -> {response.status_code}"
+        if response.status_code == 303:
+            assert "reason=signed_out" in response.headers["location"]
+        return
     assert response.status_code == 401, f"{method} {path} -> {response.status_code}"
 
 
@@ -116,7 +131,7 @@ def test_oauth_connects_slack_to_the_signed_in_organization(client, oauth_settin
     with _slack_exchange():
         response = client.get(f"/api/v1/auth/slack/callback?code=abc&state={state}", follow_redirects=False)
     assert response.status_code == 303
-    assert response.headers["location"] == "/ui/?slack=connected"
+    assert response.headers["location"] == "/ui/?slack=connected#/setup"
     org_id = client.get("/api/v1/account/me").json()["organization"]["id"]
     db = session_factory()
     assert db.query(Workspace).filter(Workspace.slack_team_id == "T42").one().organization_id == org_id
@@ -128,7 +143,8 @@ def test_oauth_state_cannot_be_used_by_another_organization(client, make_client,
     rival = make_client("Rival")
     with _slack_exchange():
         response = rival.get(f"/api/v1/auth/slack/callback?code=abc&state={state}", follow_redirects=False)
-    assert response.status_code == 400
+    assert response.status_code == 303
+    assert "slack=error&reason=invalid_state" in response.headers["location"]
     db = session_factory()
     assert db.query(Workspace).count() == 0
     assert db.query(OAuthState).one().used is False
@@ -140,4 +156,5 @@ def test_slack_workspace_cannot_be_taken_over_by_another_organization(client, ma
         client.get(f"/api/v1/auth/slack/callback?code=a&state={_start_install(client)}", follow_redirects=False)
         rival = make_client("Rival")
         response = rival.get(f"/api/v1/auth/slack/callback?code=b&state={_start_install(rival)}", follow_redirects=False)
-    assert response.status_code == 409
+    assert response.status_code == 303
+    assert "reason=other_org" in response.headers["location"]

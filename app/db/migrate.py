@@ -14,6 +14,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 _ADDITIONS: Dict[str, Dict[str, str]] = {
+    "accounts": {"email_verified_at": "DATETIME"},
     "workspaces": {"organization_id": "INTEGER REFERENCES organizations(id)"},
     "reports": {"organization_id": "INTEGER REFERENCES organizations(id)"},
     "oauth_states": {

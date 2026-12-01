@@ -27,6 +27,9 @@ You can also paste a conversation under **New report** without connecting Slack.
 
 ### Accounts and security
 
+- New accounts confirm their email before they can use the app (`REQUIRE_EMAIL_VERIFICATION`). People can reset a forgotten password by email, change it under **Account**, and are signed out everywhere else when they do.
+- Owners invite teammates by email under **Team**, as owners or members. Owners connect Slack and manage the team; members create, edit and share reports. An organization always keeps at least one owner, and removing someone signs them out of it straight away. One person can belong to several organizations and switch between them.
+- Emails go through any SMTP provider (`EMAIL_BACKEND=smtp`). With `EMAIL_BACKEND=console` they are printed to the server log, and the Team page shows owners the invitation link to share by hand.
 - Sign-up creates an organization; every workspace, channel, message and report belongs to one, and other customers' records return 404.
 - Passwords are hashed with scrypt. Sessions are HttpOnly, SameSite=Lax, Secure cookies stored only as hashes. Requests that change data need the session's CSRF token. Failed sign-ins are rate limited.
 - `ALLOW_SIGNUP=false` closes registration.
@@ -190,17 +193,16 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 
 ## Slack setup
 
-1. Create an app at [api.slack.com/apps](https://api.slack.com/apps).
-2. Add the redirect URL `http://localhost:8000/api/v1/auth/slack/callback` (or your `SLACK_REDIRECT_URI`).
-3. Request these scopes if you want sync and posting:
+You need one Slack app for your server. Each customer organization then connects its own workspace to it from the setup screen.
 
-```text
-channels:read,channels:history,groups:read,groups:history,chat:write,users:read
-```
+1. Open [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, and pick the workspace you'll test with.
+2. Paste [`slack-app-manifest.yml`](slack-app-manifest.yml) after replacing `https://reports.example.com` with your server's public https address. Slack requires https for redirect URLs, except `http://localhost`.
+3. On **Basic Information**, copy the **Client ID** and **Client Secret** into the server's `.env` as `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`. Never paste them into chat or commit them.
+4. Set `SLACK_REDIRECT_URI` to `<your address>/api/v1/auth/slack/callback`, exactly as in the manifest, and generate `TOKEN_ENCRYPTION_KEY` (command in `.env.example`).
+5. Restart the server. An owner opens **Setup** and clicks **Connect Slack**, approves on Slack's page, and comes back to choose channels.
+6. To let other companies install it, enable **Manage Distribution** on the app. Until then only workspaces you belong to can connect.
 
-4. Set `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_REDIRECT_URI` and `TOKEN_ENCRYPTION_KEY`.
-5. Start the server and open `/api/v1/auth/slack/install`.
-6. After the callback, tokens are encrypted with Fernet before storage.
+The app asks only for what it uses: listing and reading the channels you choose, joining public ones, reading member names, and posting a report when you click **Post to Slack**. Private channels need `/invite @Auto-Reporter` in Slack first. If connecting fails, the setup screen says why (cancelled on Slack, expired, workspace already connected elsewhere, server not configured).
 
 Posting a report uses `POST /api/v1/slack/post` with `report_id` or `text` and a `channel_id` from your organization's selected channels. Without a connected workspace it returns 409 with how to connect one.
 
@@ -215,6 +217,20 @@ Posting a report uses `POST /api/v1/slack/post` with `report_id` or `text` and a
 | `POST` | `/api/v1/account/logout` | Sign out |
 | `GET` | `/api/v1/account/me` | Current account, organization and CSRF token |
 | `GET` | `/api/v1/account/setup` | Setup progress for the guided setup screen |
+| `POST` | `/api/v1/account/switch` | Switch to another organization you belong to |
+| `POST` | `/api/v1/account/verify` | Confirm an email address with the emailed token (public) |
+| `POST` | `/api/v1/account/verify/resend` | Send a new confirmation email |
+| `POST` | `/api/v1/account/password/forgot` | Email a reset link; same answer whether or not the account exists (public) |
+| `POST` | `/api/v1/account/password/reset` | Set a new password with the emailed token (public) |
+| `POST` | `/api/v1/account/password/change` | Change password; signs out other sessions |
+| `PATCH` | `/api/v1/account/profile` | Change your name |
+| `GET` | `/api/v1/account/invites/{token}` | Preview an invitation (public) |
+| `POST` | `/api/v1/account/invites/accept` | Join an organization (public; existing accounts must be signed in) |
+| `GET` | `/api/v1/team` | Members, and pending invitations for owners |
+| `POST` | `/api/v1/team/invites` | Invite someone (owners) |
+| `DELETE` | `/api/v1/team/invites/{id}` | Cancel an invitation (owners) |
+| `PATCH` | `/api/v1/team/members/{id}` | Change a member's role (owners) |
+| `DELETE` | `/api/v1/team/members/{id}` | Remove a member (owners) |
 | `POST` | `/api/v1/reports/from-text` | Generate and persist a report from pasted messages |
 | `POST` | `/api/v1/reports/daily` | Generate a daily report from synced Slack messages |
 | `POST` | `/api/v1/reports/weekly` | Generate a weekly report from synced Slack messages |
@@ -227,9 +243,9 @@ Posting a report uses `POST /api/v1/slack/post` with `report_id` or `text` and a
 | `GET` | `/api/v1/reports/{id}/export?format=` | `markdown`, `slack` or `email` |
 | `POST` | `/api/v1/reports/{id}/regenerate` | Regenerate a channel report |
 | `DELETE` | `/api/v1/reports/{id}` | Delete a report |
-| `GET` | `/api/v1/auth/slack/install` | Start OAuth |
+| `GET` | `/api/v1/auth/slack/install` | Start OAuth (owners) |
 | `GET` | `/api/v1/auth/slack/callback` | OAuth callback |
-| `POST` | `/api/v1/auth/slack/revoke` | Revoke tokens |
+| `POST` | `/api/v1/auth/workspaces/{id}/disconnect` | Disconnect Slack and revoke its token (owners) |
 | `GET` | `/api/v1/slack/status` | Slack connection status |
 | `GET` | `/api/v1/slack/channels` | Discover channels |
 | `POST` | `/api/v1/slack/channels/select` | Select channels |
