@@ -18,6 +18,15 @@ class Settings(BaseSettings):
     SLACK_REDIRECT_URI: str = ""
     SLACK_SCOPES: str = "channels:read,groups:read,chat:write,users:read"
 
+    # Customer accounts and sessions
+    SESSION_COOKIE_NAME: str = "ar_session"
+    SESSION_TTL_HOURS: int = 24 * 14
+    # Browsers only send Secure cookies over https. Set to false for plain-http local development.
+    SESSION_COOKIE_SECURE: bool = True
+    ALLOW_SIGNUP: bool = True
+    LOGIN_MAX_FAILURES: int = 10
+    LOGIN_WINDOW_MINUTES: int = 15
+
     # OAuth
     TOKEN_ENCRYPTION_KEY: str = ""
     OAUTH_STATE_TTL_SECONDS: int = 600
