@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.auth import AuthContext, get_auth
 from app.core.clock import utcnow
 from app.db.session import get_db
 from app.models.report import Report
@@ -139,7 +140,9 @@ def _summary(messages: int, items: List[Dict[str, Any]]) -> str:
 
 
 @router.post("/report")
-async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends(get_db)):
+async def generate_demo_report(
+    payload: DemoReportRequest, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)
+):
     if payload.report_type not in ("daily", "weekly"):
         raise HTTPException(status_code=400, detail="report_type must be 'daily' or 'weekly'")
 
@@ -172,6 +175,7 @@ async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends
     title = payload.title or f"{payload.report_type.capitalize()} report"
 
     report = Report(
+        organization_id=ctx.organization_id,
         channel_id=None,
         workspace_id=None,
         report_type=payload.report_type,

@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core import tenancy
+from app.core.auth import AuthContext, get_auth
 from app.core.clock import utcnow
 from app.db.session import get_db
 from app.models.channel import Channel
@@ -46,20 +48,17 @@ class CorrectionCreate(BaseModel):
     note: Optional[str] = None
 
 
-def _resolve_channel(db: Session, workspace_id: Optional[int], channel_id: Optional[int]) -> Channel:
-    if channel_id:
-        channel = db.query(Channel).filter(Channel.id == channel_id).first()
-    elif workspace_id:
-        channel = (
-            db.query(Channel)
-            .filter(Channel.workspace_id == workspace_id, Channel.is_selected.is_(True))
-            .first()
-            or db.query(Channel).filter(Channel.workspace_id == workspace_id).first()
-        )
-    else:
-        raise HTTPException(status_code=400, detail="workspace_id or channel_id required")
-    if not channel:
-        raise HTTPException(status_code=404, detail="No channels found")
+def _resolve_channel(db: Session, organization_id: int, channel_id: Optional[int]) -> Channel:
+    if channel_id is not None:
+        return tenancy.get_channel(db, organization_id, channel_id)
+    channel = (
+        tenancy.channels(db, organization_id)
+        .filter(Channel.is_selected.is_(True))
+        .order_by(Channel.id.asc())
+        .first()
+    )
+    if channel is None:
+        raise HTTPException(status_code=400, detail="Choose a Slack channel to report on first")
     return channel
 
 
@@ -113,17 +112,17 @@ def _rule_report_data(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 async def _generate(
     db: Session,
+    organization_id: int,
     report_type: str,
-    workspace_id: Optional[int],
     channel_id: Optional[int],
     regenerate: bool,
 ) -> Dict[str, Any]:
-    channel = _resolve_channel(db, workspace_id, channel_id)
+    channel = _resolve_channel(db, organization_id, channel_id)
     end_time = utcnow()
     start_time = end_time - timedelta(days=1 if report_type == "daily" else 7)
 
     existing = (
-        db.query(Report)
+        tenancy.reports(db, organization_id)
         .filter(
             Report.channel_id == channel.id,
             Report.report_type == report_type,
@@ -154,6 +153,7 @@ async def _generate(
         report_data = _rule_report_data(messages)
 
     report = Report(
+        organization_id=organization_id,
         workspace_id=channel.workspace_id,
         channel_id=channel.id,
         report_type=report_type,
@@ -185,13 +185,6 @@ async def _generate(
     }
 
 
-def _get_report(db: Session, report_id: int) -> Report:
-    report = db.query(Report).filter(Report.id == report_id).first()
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found")
-    return report
-
-
 def _report_items(db: Session, report_id: int) -> List[ReportItem]:
     return (
         db.query(ReportItem)
@@ -203,22 +196,22 @@ def _report_items(db: Session, report_id: int) -> List[ReportItem]:
 
 @router.post("/daily")
 async def generate_daily_report(
-    workspace_id: int = None,
     channel_id: int = None,
     regenerate: bool = False,
+    ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    return await _generate(db, "daily", workspace_id, channel_id, regenerate)
+    return await _generate(db, ctx.organization_id, "daily", channel_id, regenerate)
 
 
 @router.post("/weekly")
 async def generate_weekly_report(
-    workspace_id: int = None,
     channel_id: int = None,
     regenerate: bool = False,
+    ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    return await _generate(db, "weekly", workspace_id, channel_id, regenerate)
+    return await _generate(db, ctx.organization_id, "weekly", channel_id, regenerate)
 
 
 @router.get("")
@@ -227,9 +220,12 @@ async def list_reports(
     report_type: str = None,
     limit: int = 50,
     offset: int = 0,
+    ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Report)
+    limit = max(1, min(limit, 200))
+    offset = max(0, offset)
+    query = tenancy.reports(db, ctx.organization_id)
     if workspace_id:
         query = query.filter(Report.workspace_id == workspace_id)
     if report_type:
@@ -239,8 +235,8 @@ async def list_reports(
 
 
 @router.get("/{report_id}")
-async def get_report(report_id: int, db: Session = Depends(get_db)):
-    report = _get_report(db, report_id)
+async def get_report(report_id: int, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    report = tenancy.get_report(db, ctx.organization_id, report_id)
     return {
         "report": serialize_report(report),
         "items": [serialize_item(item) for item in _report_items(db, report_id)],
@@ -248,26 +244,28 @@ async def get_report(report_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{report_id}/regenerate")
-async def regenerate_report(report_id: int, db: Session = Depends(get_db)):
-    report = _get_report(db, report_id)
+async def regenerate_report(report_id: int, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    report = tenancy.get_report(db, ctx.organization_id, report_id)
     if not report.channel_id:
         raise HTTPException(status_code=400, detail="This report is not linked to a Slack channel")
+    # Generate the replacement first, so a failed generation does not lose the old report.
+    result = await _generate(db, ctx.organization_id, report.report_type, report.channel_id, True)
     db.delete(report)
     db.commit()
-    return await _generate(db, report.report_type, None, report.channel_id, True)
+    return result
 
 
 @router.delete("/{report_id}")
-async def delete_report(report_id: int, db: Session = Depends(get_db)):
-    report = _get_report(db, report_id)
+async def delete_report(report_id: int, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    report = tenancy.get_report(db, ctx.organization_id, report_id)
     db.delete(report)
     db.commit()
     return {"message": "deleted"}
 
 
 @router.patch("/{report_id}/items/{item_id}")
-async def update_item(report_id: int, item_id: int, payload: ItemUpdate, db: Session = Depends(get_db)):
-    _get_report(db, report_id)
+async def update_item(report_id: int, item_id: int, payload: ItemUpdate, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    tenancy.get_report(db, ctx.organization_id, report_id)
     item = (
         db.query(ReportItem)
         .filter(ReportItem.id == item_id, ReportItem.report_id == report_id)
@@ -289,8 +287,8 @@ async def update_item(report_id: int, item_id: int, payload: ItemUpdate, db: Ses
 
 
 @router.delete("/{report_id}/items/{item_id}")
-async def delete_item(report_id: int, item_id: int, db: Session = Depends(get_db)):
-    _get_report(db, report_id)
+async def delete_item(report_id: int, item_id: int, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    tenancy.get_report(db, ctx.organization_id, report_id)
     item = (
         db.query(ReportItem)
         .filter(ReportItem.id == item_id, ReportItem.report_id == report_id)
@@ -308,9 +306,10 @@ async def record_correction(
     report_id: int,
     item_id: int,
     payload: CorrectionCreate,
+    ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    _get_report(db, report_id)
+    tenancy.get_report(db, ctx.organization_id, report_id)
     item = (
         db.query(ReportItem)
         .filter(ReportItem.id == item_id, ReportItem.report_id == report_id)
@@ -331,8 +330,8 @@ async def record_correction(
 
 
 @router.get("/{report_id}/corrections")
-async def list_corrections(report_id: int, db: Session = Depends(get_db)):
-    _get_report(db, report_id)
+async def list_corrections(report_id: int, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    tenancy.get_report(db, ctx.organization_id, report_id)
     item_ids = [item.id for item in _report_items(db, report_id)]
     corrections = (
         db.query(Correction)
@@ -355,10 +354,10 @@ async def list_corrections(report_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{report_id}/export")
-async def export_report(report_id: int, format: str = "markdown", db: Session = Depends(get_db)):
+async def export_report(report_id: int, format: str = "markdown", ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     if format not in EXPORT_FORMATS:
         raise HTTPException(status_code=400, detail=f"format must be one of {', '.join(EXPORT_FORMATS)}")
-    report = _get_report(db, report_id)
+    report = tenancy.get_report(db, ctx.organization_id, report_id)
     items = _report_items(db, report_id)
     content = render(report, items, format)
     extension = "md" if format == "markdown" else "txt"

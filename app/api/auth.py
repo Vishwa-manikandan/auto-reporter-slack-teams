@@ -9,6 +9,8 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.clock import utcnow
+from app.core import tenancy
+from app.core.auth import AuthContext, get_auth
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.oauth_state import OAuthState
@@ -23,7 +25,7 @@ def _hash_state(state: str) -> str:
 
 
 @router.get("/slack/install")
-async def slack_install(db: Session = Depends(get_db)):
+async def slack_install(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     if not settings.SLACK_CLIENT_ID or not settings.SLACK_REDIRECT_URI:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Slack OAuth is not configured")
 
@@ -31,7 +33,13 @@ async def slack_install(db: Session = Depends(get_db)):
     state_hash = _hash_state(state)
     expires_at = utcnow() + timedelta(seconds=settings.OAUTH_STATE_TTL_SECONDS)
 
-    oauth_state = OAuthState(state_hash=state_hash, expires_at=expires_at, used=False)
+    oauth_state = OAuthState(
+        state_hash=state_hash,
+        expires_at=expires_at,
+        used=False,
+        organization_id=ctx.organization_id,
+        account_id=ctx.account.id,
+    )
     db.add(oauth_state)
     db.commit()
 
@@ -50,6 +58,7 @@ async def slack_callback(
     code: str = Query(None),
     state: str = Query(None),
     error: str = Query(None),
+    ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
     if error:
@@ -68,6 +77,8 @@ async def slack_callback(
         OAuthState.state_hash == state_hash,
         OAuthState.used.is_(False),
         OAuthState.expires_at > now,
+        OAuthState.organization_id == ctx.organization_id,
+        OAuthState.account_id == ctx.account.id,
     ).update({"used": True})
     if result == 0:
         # Check why
@@ -124,27 +135,39 @@ async def slack_callback(
 
     try:
         workspace = db.query(Workspace).filter(Workspace.slack_team_id == team_id).first()
+        if workspace and workspace.organization_id not in (None, ctx.organization_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Slack workspace is already connected to another Auto-Reporter organization",
+            )
         if workspace:
+            workspace.organization_id = ctx.organization_id
             workspace.access_token = encrypted_token
             if team_name and not workspace.name:
                 workspace.name = team_name
         else:
-            workspace = Workspace(slack_team_id=team_id, name=team_name, access_token=encrypted_token)
+            workspace = Workspace(
+                organization_id=ctx.organization_id,
+                slack_team_id=team_id,
+                name=team_name,
+                access_token=encrypted_token,
+            )
             db.add(workspace)
         db.commit()
         db.refresh(workspace)
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to persist workspace")
-    return {"message": "Slack workspace connected", "team_id": workspace.slack_team_id, "team_name": workspace.name}
+    return RedirectResponse(url="/ui/?slack=connected", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.delete("/workspaces/{workspace_id}")
 @router.post("/workspaces/{workspace_id}/disconnect")
-async def disconnect_workspace(workspace_id: int, db: Session = Depends(get_db)):
-    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-    if not workspace:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+async def disconnect_workspace(workspace_id: int, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    workspace = tenancy.get_workspace(db, ctx.organization_id, workspace_id)
     revoked = False
     if workspace.access_token:
         try:

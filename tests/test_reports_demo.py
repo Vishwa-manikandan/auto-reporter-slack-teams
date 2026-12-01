@@ -1,12 +1,7 @@
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 import app.models  # noqa: F401  (registers models on Base.metadata)
 from app.core.config import settings
-from app.db.session import Base, get_db
-from app.main import app
 
 DEMO_PAYLOAD = {
     "messages": [
@@ -20,33 +15,6 @@ DEMO_PAYLOAD = {
 @pytest.fixture(autouse=True)
 def deterministic_settings(monkeypatch):
     monkeypatch.setattr(settings, "AI_PROVIDER", "mock")
-    monkeypatch.setattr(settings, "SLACK_BOT_TOKEN", "")
-    monkeypatch.setattr(settings, "SLACK_CHANNEL_ID", "")
-
-
-@pytest.fixture()
-def client(tmp_path):
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'test.db'}",
-        connect_args={"check_same_thread": False},
-    )
-    Base.metadata.create_all(bind=engine)
-    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-    def override_get_db():
-        db = testing_session()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_get_db
-    try:
-        with TestClient(app) as test_client:
-            yield test_client
-    finally:
-        app.dependency_overrides.clear()
-        engine.dispose()
 
 
 def create_report(client):
@@ -177,14 +145,17 @@ def test_unknown_export_format_is_rejected(client):
     assert response.status_code == 400
 
 
-def test_slack_post_without_token_explains_the_fix(client):
+def test_slack_post_without_connection_explains_the_fix(client):
     data = create_report(client)
-    response = client.post(
-        "/api/v1/slack/post",
-        json={"report_id": data["report_id"], "channel": "C123"},
-    )
+    response = client.post("/api/v1/slack/post", json={"report_id": data["report_id"], "channel_id": 1})
+    assert response.status_code == 404  # channel 1 is not this organization's
+
+
+def test_slack_post_needs_a_channel(client):
+    data = create_report(client)
+    response = client.post("/api/v1/slack/post", json={"report_id": data["report_id"]})
     assert response.status_code == 400
-    assert "Slack token" in response.json()["detail"]
+    assert "channel" in response.json()["detail"].lower()
 
 
 def test_demo_requires_messages(client):

@@ -9,6 +9,7 @@ class Report(Base):
     __tablename__ = "reports"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True)
     channel_id = Column(Integer, ForeignKey("channels.id"), nullable=True)
     report_type = Column(String, nullable=False)  # daily or weekly

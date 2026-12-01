@@ -1,16 +1,15 @@
 import pytest
-from fastapi.testclient import TestClient
 from cryptography.fernet import Fernet
 
-from app.main import app
 from app.core import config
 from app.services.encryption_service import EncryptionService
 
 
-client = TestClient(app)
+def test_oauth_install_requires_sign_in(anon_client):
+    assert anon_client.get("/api/v1/auth/slack/install", follow_redirects=False).status_code == 401
 
 
-def test_oauth_install_missing_config():
+def test_oauth_install_missing_config(client):
     original_id = config.settings.SLACK_CLIENT_ID
     original_uri = config.settings.SLACK_REDIRECT_URI
     try:

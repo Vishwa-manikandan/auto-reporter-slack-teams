@@ -12,11 +12,10 @@ class Settings(BaseSettings):
     SLACK_CLIENT_ID: str = ""
     SLACK_CLIENT_SECRET: str = ""
     SLACK_SIGNING_SECRET: str = ""
-    SLACK_BOT_TOKEN: str = ""
-    SLACK_CHANNEL_ID: str = ""
     SLACK_API_TIMEOUT: float = 30.0
     SLACK_REDIRECT_URI: str = ""
-    SLACK_SCOPES: str = "channels:read,groups:read,chat:write,users:read"
+    # history scopes are required to read messages; channels:join lets the app join public channels it is asked to report on
+    SLACK_SCOPES: str = "channels:read,channels:history,channels:join,groups:read,groups:history,chat:write,users:read"
 
     # Customer accounts and sessions
     SESSION_COOKIE_NAME: str = "ar_session"
