@@ -13,26 +13,15 @@ from app.models.channel import Channel
 from app.models.correction import Correction
 from app.models.report import Report
 from app.models.report_item import ReportItem
-from app.services.ai_status import provider_status
+from app.services.extraction import channel_messages, save_report, extract_items
 from app.services.report_export import (
     EXPORT_FORMATS,
     render,
     serialize_item,
     serialize_report,
 )
-from app.services.report_generator import ReportGenerator
-from app.services.rule_extractor import RuleExtractor
 
 router = APIRouter()
-
-CATEGORY_KEYS = {
-    "blockers": "blocker",
-    "action_items": "action_item",
-    "decisions": "decision",
-    "bugs": "bug",
-    "feature_requests": "feature_request",
-}
-
 
 class ItemUpdate(BaseModel):
     done: Optional[bool] = None
@@ -62,54 +51,6 @@ def _resolve_channel(db: Session, organization_id: int, channel_id: Optional[int
     return channel
 
 
-def _entry_fields(entry: Any) -> Dict[str, Any]:
-    if isinstance(entry, str):
-        return {"text": entry, "owner": None, "confidence": None, "msg_index": None}
-    if isinstance(entry, dict):
-        return {
-            "text": entry.get("text") or entry.get("description") or "",
-            "owner": entry.get("owner") or entry.get("assignee"),
-            "confidence": entry.get("confidence"),
-            "msg_index": entry.get("msg_index"),
-        }
-    return {"text": str(entry), "owner": None, "confidence": None, "msg_index": None}
-
-
-def _add_items(db: Session, report_id: int, report_data: Dict[str, Any]) -> None:
-    position = 0
-    for key, category in CATEGORY_KEYS.items():
-        for entry in report_data.get(key, []) or []:
-            fields = _entry_fields(entry)
-            if not fields["text"]:
-                continue
-            references = None
-            if fields["msg_index"] is not None:
-                references = [{"msg_index": fields["msg_index"]}]
-            db.add(
-                ReportItem(
-                    report_id=report_id,
-                    category=category,
-                    description=fields["text"],
-                    assignee=fields["owner"],
-                    confidence=fields["confidence"],
-                    position=position,
-                    source_references=references,
-                )
-            )
-            position += 1
-
-
-def _rule_report_data(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
-    data = RuleExtractor().summarize(messages)
-    counts = {category: len(data[key]) for key, category in CATEGORY_KEYS.items()}
-    parts = [f"{count} {category.replace('_', ' ')}{'' if count == 1 else 's'}" for category, count in counts.items() if count]
-    if parts:
-        data["executive_summary"] = f"{len(messages)} messages analysed: " + ", ".join(parts) + "."
-    else:
-        data["executive_summary"] = f"{len(messages)} messages analysed. No reportable items detected."
-    return data
-
-
 async def _generate(
     db: Session,
     organization_id: int,
@@ -117,6 +58,8 @@ async def _generate(
     channel_id: Optional[int],
     regenerate: bool,
 ) -> Dict[str, Any]:
+    if report_type not in ("daily", "weekly"):
+        raise HTTPException(status_code=400, detail="report_type must be 'daily' or 'weekly'")
     channel = _resolve_channel(db, organization_id, channel_id)
     end_time = utcnow()
     start_time = end_time - timedelta(days=1 if report_type == "daily" else 7)
@@ -129,59 +72,43 @@ async def _generate(
             Report.period_start >= start_time - timedelta(hours=2),
             Report.status == "completed",
         )
+        .order_by(Report.generated_at.desc())
         .first()
     )
     if existing and not regenerate:
-        return {"report": serialize_report(existing), "message": "existing report found"}
+        return {
+            "report_id": existing.id,
+            "report": serialize_report(existing),
+            "items": [serialize_item(item) for item in _report_items(db, existing.id)],
+            "message": "existing report found",
+        }
 
-    status = provider_status()
-    generator = ReportGenerator(db=db)
-
-    if status["live"]:
-        mode = "ai"
-        try:
-            if report_type == "daily":
-                report_data = await generator.generate_daily_report(channel_id=channel.id)
-            else:
-                report_data = await generator.generate_weekly_report(channel_id=channel.id)
-        except Exception as exc:
-            db.rollback()
-            raise HTTPException(status_code=502, detail=f"AI generation failed: {exc}")
-    else:
-        mode = "rules"
-        messages = generator.prepare_messages_for_analysis(channel.id, start_time, end_time)
-        report_data = _rule_report_data(messages)
-
-    report = Report(
+    messages = channel_messages(db, channel.id, start_time, end_time)
+    if not messages:
+        raise HTTPException(
+            status_code=409,
+            detail=f"No messages from #{channel.name} in the last {'day' if report_type == 'daily' else '7 days'}. "
+            "Sync the channel first, or pick a longer period.",
+        )
+    extraction = await extract_items(messages)
+    report = save_report(
+        db,
         organization_id=organization_id,
-        workspace_id=channel.workspace_id,
-        channel_id=channel.id,
+        messages=messages,
+        extraction=extraction,
         report_type=report_type,
+        title=f"{report_type.capitalize()} report: #{channel.name or channel.slack_channel_id}",
         period_start=start_time,
         period_end=end_time,
-        title=f"{report_type.capitalize()} Report - {channel.name or channel.slack_channel_id}",
-        executive_summary=report_data.get("executive_summary"),
-        status="completed",
-        ai_provider=status["provider"] if mode == "ai" else "rules",
-        ai_model=status["model"] if mode == "ai" else None,
-        report_data={**report_data, "mode": mode},
-    )
-    db.add(report)
-    db.flush()
-    _add_items(db, report.id, report_data)
-    db.commit()
-    db.refresh(report)
-
-    items = (
-        db.query(ReportItem)
-        .filter(ReportItem.report_id == report.id)
-        .order_by(ReportItem.position.asc(), ReportItem.id.asc())
-        .all()
+        workspace_id=channel.workspace_id,
+        channel_id=channel.id,
     )
     return {
         "report_id": report.id,
         "report": serialize_report(report),
-        "items": [serialize_item(item) for item in items],
+        "items": [serialize_item(item) for item in _report_items(db, report.id)],
+        "mode": extraction["mode"],
+        "warning": extraction["warning"],
     }
 
 

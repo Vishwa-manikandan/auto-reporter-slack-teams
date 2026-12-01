@@ -37,6 +37,8 @@ class SyncService:
         except Exception as e:
             return {"synced_count": 0, "new_messages": 0, "status": "failed", "error": str(e)}
 
+        await self._annotate_user_names(service, messages)
+
         try:
             new_count, updated_count = await self.store_messages(channel_id, messages)
         except Exception as e:
@@ -100,6 +102,25 @@ class SyncService:
                 await asyncio.sleep(1)
                 continue
         raise Exception("Failed to fetch messages after retries")
+
+    async def _annotate_user_names(self, service: SlackService, messages: List[Dict[str, Any]]) -> None:
+        """Add a readable "user_name" to each message, so reports name people, not ids."""
+        names: Dict[str, str] = {}
+        for msg in messages:
+            uid = msg.get("user")
+            if not uid or uid in names:
+                continue
+            try:
+                info = await service.client.users_info(user=uid)
+                user = info.get("user") or {}
+                profile = user.get("profile") or {}
+                names[uid] = profile.get("display_name") or user.get("name") or profile.get("real_name") or uid
+            except Exception:
+                names[uid] = uid  # keep syncing; the id is still a valid reference
+        for msg in messages:
+            uid = msg.get("user")
+            if uid:
+                msg["user_name"] = names.get(uid, uid)
 
     async def deduplicate_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen = set()
