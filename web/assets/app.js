@@ -139,7 +139,7 @@
         .then(function (me) {
           state.me = me;
           var back = location.hash && !isPublicRoute() && location.hash !== "#/" ? location.hash : "";
-          if (signup) back = "#/setup";
+          if (signup) back = "#/";
           if (location.hash !== (back || "#/")) location.hash = back || "#/";
           else route();
         })
@@ -362,16 +362,62 @@
 
   // ----------------------------------------------------------------- shell
 
+  // ----------------------------------------------------------------- icons
+
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var ICONS = {
+    home: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    reports: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6",
+    plus: "M12 5v14M5 12h14",
+    setup: "M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5",
+    team: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M17 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-4.5-6.5",
+    out: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
+    search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+    arrow: "M7 17L17 7M9 7h8v8",
+    right: "M5 12h14M13 6l6 6-6 6",
+    sync: "M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4",
+    bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
+    check: "M5 12l5 5L20 7",
+    hash: "M5 9h14M5 15h14M10 4L8 20M16 4l-2 16",
+    lock: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
+    paste: "M9 4h6v3H9zM7 5H5v16h14V5h-2M8 12h8M8 16h5",
+    cal: "M4 6h16v15H4zM4 10h16M8 3v4M16 3v4"
+  };
+
+  function icon(name, size) {
+    var el = document.createElementNS(SVG_NS, "svg");
+    el.setAttribute("viewBox", "0 0 24 24");
+    el.setAttribute("width", String(size || 18));
+    el.setAttribute("height", String(size || 18));
+    el.setAttribute("aria-hidden", "true");
+    el.setAttribute("class", "icon");
+    var path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", ICONS[name]);
+    el.appendChild(path);
+    return el;
+  }
+
+  function initials(name) {
+    return (name || "?").trim().split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join("");
+  }
+
+  function firstName() {
+    return ((state.me && state.me.account.name) || "").trim().split(/\s+/)[0] || "there";
+  }
+
+  // ----------------------------------------------------------------- shell
+
   var NAV = [
-    { hash: "#/reports", label: "Reports" },
-    { hash: "#/new", label: "New report" },
-    { hash: "#/setup", label: "Setup" },
-    { hash: "#/team", label: "Team" }
+    { hash: "#/", label: "Overview", icon: "home" },
+    { hash: "#/reports", label: "Reports", icon: "reports" },
+    { hash: "#/new", label: "New report", icon: "plus" },
+    { hash: "#/setup", label: "Slack setup", icon: "setup" },
+    { hash: "#/team", label: "Team", icon: "team" }
   ];
 
   function orgSwitcher() {
     var orgs = state.me.organizations || [];
-    if (orgs.length < 2) return h("div", { class: "org", text: state.me.organization.name });
+    if (orgs.length < 2) return h("div", { class: "org-chip", text: state.me.organization.name });
     var select = h("select", { class: "org-select", "aria-label": "Organization" }, orgs.map(function (o) {
       return h("option", { value: o.id, selected: o.id === state.me.organization.id, text: o.name });
     }));
@@ -385,21 +431,43 @@
     return select;
   }
 
+  function searchBox() {
+    var form = h("form", { class: "search", role: "search" },
+      icon("search", 16),
+      h("label", { for: "global-search", class: "sr-only", text: "Search reports" }),
+      h("input", { id: "global-search", type: "search", placeholder: "Search reports…", autocomplete: "off", value: hashParam("q") || "" }),
+      h("kbd", { "aria-hidden": "true", text: "/" }));
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var q = form.querySelector("input").value.trim();
+      location.hash = q ? "#/reports?q=" + encodeURIComponent(q) : "#/reports";
+    });
+    return form;
+  }
+
   function shell(active, content) {
-    var nav = h("nav", { "aria-label": "Main" }, NAV.map(function (item) {
-      return h("a", { href: item.hash, "aria-current": item.hash === active ? "page" : null, text: item.label });
-    }));
-    set(appEl, 
-      h("header", { class: "topbar" },
-        h("div", { class: "topbar-inner" },
-          h("div", { class: "brand" }, h("div", { class: "logo", "aria-hidden": "true", text: "A" }),
-            h("div", null, h("strong", { text: "Auto-Reporter" }), orgSwitcher())),
-          nav,
-          h("div", { class: "user" },
-            h("a", { href: "#/account", class: "muted", "aria-current": active === "#/account" ? "page" : null, text: state.me.account.name }),
-            h("button", { type: "button", class: "ghost", text: "Sign out", onclick: signOut })))),
-      h("main", null, content)
-    );
+    var link = function (item, cls) {
+      return h("a", { href: item.hash, class: cls, title: item.label, "aria-label": item.label,
+        "aria-current": item.hash === active ? "page" : null }, icon(item.icon, 20), h("span", { class: "nav-label", text: item.label }));
+    };
+    var sidebar = h("aside", { class: "sidebar" },
+      h("a", { href: "#/", class: "mark", "aria-label": "Auto-Reporter home" }, icon("bolt", 20)),
+      h("nav", { "aria-label": "Main", class: "side-nav" }, NAV.map(function (item) { return link(item, "side-link"); })),
+      h("div", { class: "side-foot" },
+        h("button", { type: "button", class: "side-link", title: "Sign out", "aria-label": "Sign out", onclick: signOut }, icon("out", 20)),
+        h("a", { href: "#/account", class: "avatar", title: "Your account", "aria-label": "Your account",
+          "aria-current": active === "#/account" ? "page" : null, text: initials(state.me.account.name) })));
+    var tabbar = h("nav", { class: "tabbar", "aria-label": "Main" }, NAV.map(function (item) { return link(item, "tab-link"); }));
+    set(appEl,
+      h("div", { class: "frame" },
+        sidebar,
+        h("div", { class: "frame-main" },
+          h("header", { class: "topline" },
+            h("div", { class: "topline-left" }, orgSwitcher()),
+            searchBox(),
+            h("a", { href: "#/account", class: "avatar avatar-sm only-phone", "aria-label": "Your account", text: initials(state.me.account.name) })),
+          h("main", null, content))),
+      tabbar);
     var heading = appEl.querySelector("main h1");
     if (heading) { heading.setAttribute("tabindex", "-1"); heading.focus({ preventScroll: true }); }
   }
@@ -603,9 +671,15 @@
 
   function renderReports() {
     var body = h("div", { class: "card" }, h("p", { class: "muted", text: "Loading reports…" }));
-    shell("#/reports", [pageHead("Reports", null, h("a", { class: "button primary", href: "#/new", text: "New report" })), body]);
+    shell("#/reports", [pageHead("Reports", hashParam("q") ? "Matching \u201c" + hashParam("q") + "\u201d" : "Every report your team has made, newest first.", h("a", { class: "button primary", href: "#/new", text: "New report" })), body]);
 
-    api("GET", "/reports?limit=100").then(function (data) {
+    var q = hashParam("q");
+    api("GET", "/reports?limit=100" + (q ? "&q=" + encodeURIComponent(q) : "")).then(function (data) {
+      if (!data.reports.length && q) {
+        set(body, h("div", { class: "empty" }, h("h2", { text: "No reports match \u201c" + q + "\u201d" }),
+          h("a", { class: "button", href: "#/reports", text: "Show all reports" })));
+        return;
+      }
       if (!data.reports.length) {
         set(body, h("div", { class: "empty" },
           h("h2", { text: "No reports yet" }),
@@ -615,7 +689,7 @@
             h("a", { class: "button", href: "#/new", text: "Paste a conversation" }))));
         return;
       }
-      set(body, h("table", null,
+      set(body, h("table", { class: "report-table" },
         h("thead", null, h("tr", null, h("th", { text: "Report" }), h("th", { text: "Period" }), h("th", { text: "Items" }), h("th", { text: "Created" }))),
         h("tbody", null, data.reports.map(function (r) {
           var counts = (r.report_data && r.report_data.counts) || {};
@@ -806,6 +880,218 @@
     load();
   }
 
+  // ------------------------------------------------------------------ home
+
+  var CATEGORY_LABEL = { blocker: "Blocker", action_item: "Action item", decision: "Decision", bug: "Bug", feature_request: "Feature request" };
+
+  function greeting() {
+    var hour = new Date().getHours();
+    return (hour < 12 ? "Good morning, " : hour < 18 ? "Good afternoon, " : "Good evening, ") + firstName();
+  }
+
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
+
+  function timeAgo(iso) {
+    if (!iso) return "";
+    var date = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
+    var mins = Math.round((Date.now() - date.getTime()) / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return mins + " min ago";
+    var hours = Math.round(mins / 60);
+    if (hours < 24) return plural(hours, "hour") + " ago";
+    return plural(Math.round(hours / 24), "day") + " ago";
+  }
+
+  function ticks() {
+    return h("div", { class: "ticks", "aria-hidden": "true" });
+  }
+
+  function syncButton(label, cls, after) {
+    var button = h("button", { type: "button", class: cls || "", }, icon("sync", 16), h("span", { text: label || "Sync Slack" }));
+    button.addEventListener("click", function () {
+      var done = busy(button, "Syncing…");
+      api("POST", "/sync/start").then(function (result) {
+        var failed = result.results.filter(function (r) { return r.status !== "completed"; });
+        if (failed.length) toast("Couldn't sync #" + failed[0].channel_name + ": " + (failed[0].error || "unknown error"), true);
+        else toast("Synced " + plural(result.results.reduce(function (n, r) { return n + (r.new_messages || 0); }, 0), "new message") + ".");
+        (after || route)();
+      }).catch(function (err) { done(); if (err.status !== 401) toast(err.message, true); });
+    });
+    return button;
+  }
+
+  function renderHome() {
+    var today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+    var grid = h("div", { class: "dash", "aria-busy": "true" },
+      h("div", { class: "card span-8 skeleton" }), h("div", { class: "card span-4 skeleton" }),
+      h("div", { class: "card span-3 skeleton tall" }), h("div", { class: "card span-3 skeleton tall" }), h("div", { class: "card span-6 skeleton tall" }));
+    shell("#/", [h("div", { class: "hello" }, h("p", { class: "muted small", text: today }), h("h1", { class: "display", text: greeting() })), grid]);
+
+    api("GET", "/dashboard").then(function (d) {
+      grid.removeAttribute("aria-busy");
+      var s = d.stats;
+      var connected = d.setup.slack_connected;
+      var hasChannels = d.setup.channels_selected > 0;
+
+      // 1. Hero: the state of things in one sentence, with quick actions.
+      var headline, sub;
+      if (!d.latest_report) {
+        headline = connected && hasChannels
+          ? "Your channels are connected. Create your first report to see what needs attention."
+          : "Let's set up your first report. Connect Slack, or paste a conversation to try it now.";
+        sub = null;
+      } else {
+        var parts = [];
+        parts.push(s.open_blockers ? plural(s.open_blockers, "blocker") + (s.open_blockers === 1 ? " needs" : " need") + " attention" : "Nothing is blocked right now");
+        parts.push(s.open_action_items ? plural(s.open_action_items, "action item") + " still open" : "every action item is done");
+        headline = parts.join(", and ") + ".";
+        sub = d.latest_report.summary;
+      }
+      var channelId = d.latest_report && d.latest_report.channel_id;
+      function quick(type, label, ic) {
+        var b = h("button", { type: "button", class: "chip" }, icon(ic, 14), h("span", { text: label }));
+        b.addEventListener("click", function () {
+          if (!channelId && !(d.channels[0])) { location.hash = "#/new"; return; }
+          var cid = channelId || d.channels[0].id;
+          var done = busy(b, "Creating…");
+          api("POST", "/sync/start?channel_id=" + cid)
+            .then(function () { return api("POST", "/reports/" + type + "?regenerate=true&channel_id=" + cid); })
+            .then(function (res) { location.hash = "#/reports/" + res.report_id; })
+            .catch(function (err) { done(); if (err.status !== 401) toast(err.message, true); });
+        });
+        return b;
+      }
+      var chips = hasChannels
+        ? [quick("daily", "Daily report", "cal"), quick("weekly", "Weekly report", "reports"), h("a", { class: "chip", href: "#/new" }, icon("paste", 14), h("span", { text: "Paste a conversation" }))]
+        : [h("a", { class: "chip", href: "#/setup" }, icon("setup", 14), h("span", { text: connected ? "Choose channels" : "Connect Slack" })),
+           h("a", { class: "chip", href: "#/new" }, icon("paste", 14), h("span", { text: "Paste a conversation" }))];
+      var hero = h("section", { class: "card span-8 hero", "aria-labelledby": "hero-title" },
+        h("div", { class: "hero-top" },
+          h("div", { class: "who" }, h("div", { class: "orb", "aria-hidden": "true" }, icon("bolt", 16)),
+            h("div", null, h("strong", { text: "Auto-Reporter" }),
+              h("div", { class: "muted small", text: d.latest_report ? (d.latest_report.title || "Latest report") + " · " + timeAgo(d.latest_report.generated_at) : "Not set up yet" }))),
+          hasChannels ? syncButton("Sync Slack", "pill-button") : null),
+        h("p", { id: "hero-title", class: "hero-text", text: headline }),
+        sub ? h("p", { class: "muted hero-sub", text: sub }) : null,
+        h("div", { class: "hero-foot" },
+          h("div", { class: "chips" }, chips),
+          d.latest_report ? h("a", { class: "read-more", href: "#/reports/" + d.latest_report.id }, h("span", { text: "Open latest report" }), icon("right", 16)) : null));
+
+      // 2. Needs attention: the open blockers.
+      var attention = h("section", { class: "card span-4 attention", "aria-labelledby": "att-title" },
+        h("div", { class: "card-head" },
+          h("h2", { id: "att-title" }, "Needs attention ", s.open_blockers ? h("span", { class: "count", text: String(s.open_blockers) }) : null),
+          h("a", { href: "#/reports", class: "muted small", text: "View all" })));
+      if (d.attention.length) {
+        var first = d.attention[0];
+        var resolve = h("button", { type: "button", class: "primary", text: "Mark resolved" });
+        resolve.addEventListener("click", function () {
+          var done = busy(resolve, "Saving…");
+          api("PATCH", "/reports/" + first.report_id + "/items/" + first.id, { done: true })
+            .then(function () { toast("Marked resolved."); renderHome(); })
+            .catch(function (err) { done(); if (err.status !== 401) toast(err.message, true); });
+        });
+        var more = s.open_blockers - 1;
+        attention.append(
+          h("div", { class: "inner" },
+            h("div", { class: "inner-title" }, h("span", { class: "dot dot-warn", "aria-hidden": "true" }), h("strong", { text: first.text })),
+            h("p", { class: "muted small", text: [first.assignee ? "Owner: " + first.assignee : null, first.report_title].filter(Boolean).join(" · ") }),
+            first.quote ? h("p", { class: "quote-chip", text: "\u201c" + first.quote + "\u201d" }) : null,
+            h("div", { class: "two-buttons" }, resolve, h("a", { class: "button soft", href: "#/reports/" + first.report_id, text: "Open report" }))),
+          h("p", { class: "muted small", style: "margin-top:10px", text: more > 0 ? "+" + plural(more, "more blocker") : "That's the only open blocker." }));
+      } else {
+        attention.append(h("div", { class: "inner calm" },
+          h("div", { class: "inner-title" }, h("span", { class: "dot dot-ok", "aria-hidden": "true" }), h("strong", { text: "No open blockers" })),
+          h("p", { class: "muted small", text: d.latest_report ? "Nothing in your current reports is blocking the team." : "Blockers from your reports will show up here." })));
+      }
+
+      // 3. Number tiles and Slack activity.
+      function tile(kind, label, value, note, href) {
+        return h("a", { class: "card span-3 tile tile-" + kind, href: href, "aria-label": label + ": " + value + ". " + note },
+          h("div", { class: "tile-top" }, h("span", { class: "tile-label", text: label }), h("span", { class: "tile-arrow" }, icon("arrow", 14))),
+          h("div", { class: "tile-value", text: String(value) }),
+          h("div", { class: "tile-note" }, h("span", { class: "tile-pill", text: note })),
+          ticks());
+      }
+      var blockerNote = s.open_blockers === 0 ? "All clear" : (s.new_blockers_24h ? "+" + s.new_blockers_24h + " in 24 hours" : "Open");
+      var actionTotal = s.open_action_items + s.done_action_items;
+      var actionNote = actionTotal ? s.done_action_items + " of " + actionTotal + " done" : "None yet";
+
+      var maxDay = Math.max.apply(null, d.activity.days.map(function (x) { return x.messages; }).concat([1]));
+      var todayIso = new Date().toISOString().slice(0, 10);
+      var bars = h("div", { class: "bars", role: "img", "aria-label": "Slack messages per day for the last 7 days: " + d.activity.days.map(function (x) { return x.messages; }).join(", ") },
+        d.activity.days.map(function (day) {
+          var date = new Date(day.date + "T00:00:00Z");
+          var isToday = day.date === todayIso;
+          return h("div", { class: "bar-col" + (isToday ? " today" : "") },
+            isToday ? h("span", { class: "now-chip", text: "Today" }) : h("span", { class: "bar-num", text: day.messages ? String(day.messages) : "" }),
+            h("div", { class: "bar-track" }, h("div", { class: "bar-fill", style: "height:" + Math.max(4, Math.round(day.messages / maxDay * 100)) + "%" })),
+            h("span", { class: "bar-day", text: date.toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }) }),
+            day.reports ? h("span", { class: "bar-report", title: plural(day.reports, "report"), text: "●" }) : null);
+        }));
+      var lastSeen = d.channels.map(function (c) { return c.last_message_at; }).filter(Boolean).sort().pop();
+      var activity = h("section", { class: "card span-6 activity", "aria-labelledby": "act-title" },
+        h("div", { class: "card-head" },
+          h("div", null, h("h2", { id: "act-title", text: "Slack activity" }),
+            h("p", { class: "muted small", text: hasChannels ? "Last 7 days · " + plural(d.activity.messages_7d, "message") + " in " + plural(d.setup.channels_selected, "channel") : "Choose channels to see their activity" })),
+          h("a", { class: "button pill-button", href: "#/setup", text: "Manage" })),
+        bars,
+        h("div", { class: "next-row" },
+          h("div", { class: "next-badge" }, icon("sync", 16)),
+          h("div", { class: "grow" },
+            h("strong", { text: hasChannels ? (lastSeen ? "Latest message " + timeAgo(lastSeen) : "Nothing synced yet") : "No channels yet" }),
+            h("div", { class: "muted small", text: hasChannels ? "Sync to bring in new messages before you make a report." : "Connect Slack and pick the channels your team talks in." })),
+          hasChannels ? syncButton("Sync now", "soft") : h("a", { class: "button soft", href: "#/setup", text: "Set up" })));
+
+      // 4. Open action items and channels.
+      var priorityRows = d.priorities.map(function (item) {
+        var box = h("input", { type: "checkbox", checked: item.done, "aria-label": "Done: " + item.text });
+        box.addEventListener("change", function () {
+          api("PATCH", "/reports/" + item.report_id + "/items/" + item.id, { done: box.checked })
+            .then(function () { renderHome(); })
+            .catch(function (err) { box.checked = !box.checked; if (err.status !== 401) toast(err.message, true); });
+        });
+        return h("li", { class: "prio" + (item.done ? " done" : "") },
+          h("label", { class: "check" }, box, h("span", { class: "check-ui", "aria-hidden": "true" }, icon("check", 12))),
+          h("div", { class: "grow" },
+            h("div", { class: "prio-text", text: item.text }),
+            h("div", { class: "muted small", text: [item.assignee, item.report_title].filter(Boolean).join(" · ") })),
+          h("span", { class: "status " + (item.done ? "status-done" : "status-open"), text: item.done ? "Done" : "Open" }),
+          h("a", { class: "button soft small-button", href: "#/reports/" + item.report_id, text: "Open" }));
+      });
+      var priorities = h("section", { class: "card span-7", "aria-labelledby": "prio-title" },
+        h("div", { class: "card-head" },
+          h("div", null, h("h2", { id: "prio-title", text: "Action items" }),
+            h("p", { class: "muted small", text: actionTotal ? s.done_action_items + " of " + actionTotal + " done · from your current reports" : "From your current reports" })),
+          h("a", { class: "button pill-button", href: "#/reports", text: "See all" })),
+        priorityRows.length ? h("ul", { class: "prio-list" }, priorityRows)
+          : h("p", { class: "empty-note", text: d.latest_report ? "No action items in your current reports." : "Action items from your reports will show up here, with who owns them." }));
+
+      var channelCards = d.channels.slice(0, 6).map(function (c) {
+        var active = c.messages_7d > 0;
+        return h("a", { class: "mini", href: c.latest_report ? "#/reports/" + c.latest_report.id : "#/new" },
+          h("div", { class: "mini-top" },
+            h("span", { class: "mini-icon", "aria-hidden": "true" }, icon(c.is_private ? "lock" : "hash", 16)),
+            h("span", { class: "status " + (active ? "status-live" : "status-quiet"), text: active ? "Active" : "Quiet" })),
+          h("strong", { class: "mini-name", text: c.name }),
+          h("span", { class: "muted small", text: plural(c.messages_7d, "message") + " this week" }),
+          h("span", { class: "muted small", text: c.latest_report ? plural(c.open_items, "open item") + " · " + timeAgo(c.latest_report.generated_at) : "No report yet" }));
+      });
+      var channels = h("section", { class: "card span-5", "aria-labelledby": "ch-title" },
+        h("div", { class: "card-head" },
+          h("div", null, h("h2", { id: "ch-title", text: "Channels" }),
+            h("p", { class: "muted small", text: hasChannels ? plural(d.setup.channels_selected, "channel") + " reporting" + (d.setup.workspace_name ? " · " + d.setup.workspace_name : "") : "None chosen yet" })),
+          h("a", { class: "button pill-button", href: "#/setup", text: hasChannels ? "Edit" : "Set up" })),
+        channelCards.length ? h("div", { class: "minis" }, channelCards)
+          : h("p", { class: "empty-note", text: connected ? "Choose the channels you want reports on." : "Connect your Slack workspace to choose channels." }));
+
+      set(grid, hero, attention,
+        tile("green", "Blockers", s.open_blockers, blockerNote, "#/reports"),
+        tile("orange", "Action items", s.open_action_items, actionNote, "#/reports"),
+        activity, priorities, channels);
+    }).catch(function (err) { if (err.status !== 401) set(grid, h("div", { class: "card span-12" }, alertBox("error", err.message))); });
+  }
+
   // ------------------------------------------------------------------ team
 
   function renderTeam() {
@@ -939,7 +1225,10 @@
     shell("#/account", [pageHead("Your account", null),
       h("div", { class: "cols" },
         h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Profile" }), nameStatus, nameForm),
-        h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Password" }), pwStatus, pwForm))]);
+        h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Password" }), pwStatus, pwForm)),
+      h("div", { class: "card row", style: "margin-top:16px" },
+        h("div", { class: "grow" }, h("strong", { text: "Sign out" }), h("p", { class: "muted small", text: "Signed in as " + me.account.email + " in " + me.organization.name + "." })),
+        h("button", { type: "button", text: "Sign out of this browser", onclick: signOut }))]);
   }
 
   // ----------------------------------------------------------------- router
@@ -974,13 +1263,17 @@
     if (path === "/setup") return renderSetup();
     if (path === "/new") return renderNew();
     if (path === "/reports") return renderReports();
-    // Default: new customers land on setup, returning ones on their reports.
-    api("GET", "/account/setup").then(function (setup) {
-      location.replace(setup.reports || setup.channels_selected.length ? "#/reports" : "#/setup");
-    }).catch(function () {});
+    return renderHome();
   }
 
   window.addEventListener("hashchange", route);
+  document.addEventListener("keydown", function (event) {
+    var tag = (event.target.tagName || "").toLowerCase();
+    if (event.key === "/" && tag !== "input" && tag !== "textarea" && tag !== "select") {
+      var box = document.getElementById("global-search");
+      if (box) { event.preventDefault(); box.focus(); }
+    }
+  });
 
   // Slack OAuth returns to /ui/?slack=connected (or slack=error&reason=...);
   // carry that into the setup screen.

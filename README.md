@@ -226,6 +226,7 @@ Posting a report uses `POST /api/v1/slack/post` with `report_id` or `text` and a
 | `PATCH` | `/api/v1/account/profile` | Change your name |
 | `GET` | `/api/v1/account/invites/{token}` | Preview an invitation (public) |
 | `POST` | `/api/v1/account/invites/accept` | Join an organization (public; existing accounts must be signed in) |
+| `GET` | `/api/v1/dashboard` | Home screen: open blockers, action items, Slack activity and channels from current reports |
 | `GET` | `/api/v1/team` | Members, and pending invitations for owners |
 | `POST` | `/api/v1/team/invites` | Invite someone (owners) |
 | `DELETE` | `/api/v1/team/invites/{id}` | Cancel an invitation (owners) |
@@ -234,7 +235,7 @@ Posting a report uses `POST /api/v1/slack/post` with `report_id` or `text` and a
 | `POST` | `/api/v1/reports/from-text` | Generate and persist a report from pasted messages |
 | `POST` | `/api/v1/reports/daily` | Generate a daily report from synced Slack messages |
 | `POST` | `/api/v1/reports/weekly` | Generate a weekly report from synced Slack messages |
-| `GET` | `/api/v1/reports` | List reports |
+| `GET` | `/api/v1/reports?q=` | List reports, optionally searching titles and summaries |
 | `GET` | `/api/v1/reports/{id}` | Report with items |
 | `PATCH` | `/api/v1/reports/{id}/items/{item_id}` | Edit text, owner, done state or position |
 | `DELETE` | `/api/v1/reports/{id}/items/{item_id}` | Delete an item |

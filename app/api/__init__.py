@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from app.api import account, ai, auth, paste, reports, slack, sync, team
+from app.api import account, ai, auth, dashboard, paste, reports, slack, sync, team
 from app.core.auth import get_verified_auth
 
 # Everything except the account routes requires a signed-in session with a
@@ -14,6 +14,7 @@ api_router.include_router(account.router, prefix="/account", tags=["account"])
 # Slack redirects the browser here; it checks the session itself and answers with redirects.
 api_router.include_router(auth.public_router, prefix="/auth", tags=["auth"])
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"], dependencies=_verified)
+api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"], dependencies=_verified)
 api_router.include_router(team.router, prefix="/team", tags=["team"], dependencies=_verified)
 api_router.include_router(slack.router, prefix="/slack", tags=["slack"], dependencies=_verified)
 api_router.include_router(sync.router, prefix="/sync", tags=["sync"], dependencies=_verified)

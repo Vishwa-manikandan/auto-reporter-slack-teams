@@ -145,6 +145,7 @@ async def generate_weekly_report(
 async def list_reports(
     workspace_id: int = None,
     report_type: str = None,
+    q: str = None,
     limit: int = 50,
     offset: int = 0,
     ctx: AuthContext = Depends(get_auth),
@@ -157,6 +158,9 @@ async def list_reports(
         query = query.filter(Report.workspace_id == workspace_id)
     if report_type:
         query = query.filter(Report.report_type == report_type)
+    if q and q.strip():
+        needle = "%" + q.strip()[:100].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.filter(Report.title.ilike(needle, escape="\\") | Report.executive_summary.ilike(needle, escape="\\"))
     reports = query.order_by(Report.generated_at.desc()).offset(offset).limit(limit).all()
     return {"reports": [serialize_report(report) for report in reports], "total": query.count()}
 
