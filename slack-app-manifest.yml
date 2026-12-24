@@ -1,0 +1,28 @@
+# Slack app manifest for Auto-Reporter.
+# Create the app at https://api.slack.com/apps -> Create New App -> From a manifest,
+# paste this file, and replace https://reports.example.com with your server's
+# public https address (the same value as APP_BASE_URL).
+display_information:
+  name: Auto-Reporter
+  description: Turns your team's Slack conversations into status reports.
+  background_color: "#3b5bdb"
+features:
+  bot_user:
+    display_name: Auto-Reporter
+    always_online: false
+oauth_config:
+  redirect_urls:
+    - https://reports.example.com/api/v1/auth/slack/callback
+  scopes:
+    bot:
+      - channels:read      # list public channels to choose from
+      - channels:history   # read messages in channels you select
+      - channels:join      # join the public channels you select
+      - groups:read        # list private channels the app was invited to
+      - groups:history     # read messages in those private channels
+      - chat:write         # post a report when you click "Post to Slack"
+      - users:read         # show names instead of user ids in reports
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

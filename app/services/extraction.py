@@ -1,30 +1,25 @@
-"""Generate a report from pasted messages, without needing a live Slack app.
+"""Turn a list of messages into report items, and save the report.
 
-This is what the web UI at /ui/ calls. It exists so the product can be
-demonstrated and evaluated end to end: the report is persisted like any other,
-so done-state and edits survive a page refresh.
+Both report sources use this: messages a customer pastes in, and messages
+synced from their Slack channels. Extraction uses the configured model when one
+is live and falls back to the deterministic rule extractor otherwise. Every item
+keeps a quote of the message it came from, so a reader can check it.
 """
-
 from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.db.session import get_db
+from app.models.message import Message
 from app.models.report import Report
 from app.models.report_item import ReportItem
 from app.services.ai_provider import AIProviderFactory
 from app.services.ai_status import provider_status
-from app.services.report_export import serialize_item, serialize_report
 from app.services.rule_extractor import RuleExtractor
-
-router = APIRouter()
 
 KEY_TO_CATEGORY = {
     "blockers": "blocker",
@@ -43,24 +38,9 @@ AI_PROMPT = (
     "Never invent owners or facts."
 )
 
-
-class DemoMessage(BaseModel):
-    user: Optional[str] = None
-    text: str = Field(min_length=1, max_length=8000)
-    ts: Optional[str] = None
-
-
-class DemoReportRequest(BaseModel):
-    messages: List[DemoMessage] = Field(min_length=1, max_length=500)
-    report_type: str = "daily"
-    title: Optional[str] = None
-    provider: Optional[str] = None
-
-
-def _dump(message: DemoMessage) -> Dict[str, Any]:
-    if hasattr(message, "model_dump"):
-        return message.model_dump()
-    return message.dict()
+QUOTE_LIMIT = 280
+# Model context and cost guard: the most recent messages are kept.
+MAX_MESSAGES = 1000
 
 
 def _rule_items(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -139,12 +119,8 @@ def _summary(messages: int, items: List[Dict[str, Any]]) -> str:
     return f"{messages} messages analysed: " + ", ".join(parts) + "."
 
 
-@router.post("/report")
-async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends(get_db)):
-    if payload.report_type not in ("daily", "weekly"):
-        raise HTTPException(status_code=400, detail="report_type must be 'daily' or 'weekly'")
-
-    messages = [_dump(message) for message in payload.messages]
+async def extract_items(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Items for these messages, plus which method produced them."""
     status = provider_status()
     mode = "ai" if status["live"] else "rules"
     warning = None
@@ -152,7 +128,7 @@ async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends
 
     if mode == "ai":
         try:
-            provider = AIProviderFactory.create(payload.provider or status["provider"])
+            provider = AIProviderFactory.create(status["provider"])
             raw = await provider.generate(
                 [{"index": index, "user": m.get("user"), "text": m.get("text")} for index, m in enumerate(messages)],
                 AI_PROMPT,
@@ -166,20 +142,34 @@ async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends
         items = _rule_items(messages)
 
     items.sort(key=lambda item: (item["msg_index"] if item["msg_index"] is not None else 10**6))
-    summary = _summary(len(messages), items)
+    return {"items": items, "mode": mode, "warning": warning, "status": status}
 
-    end_time = datetime.utcnow()
-    start_time = end_time - timedelta(days=1 if payload.report_type == "daily" else 7)
-    title = payload.title or f"{payload.report_type.capitalize()} report"
 
+def save_report(
+    db: Session,
+    *,
+    organization_id: int,
+    messages: List[Dict[str, Any]],
+    extraction: Dict[str, Any],
+    report_type: str,
+    title: str,
+    period_start: datetime,
+    period_end: datetime,
+    workspace_id: Optional[int] = None,
+    channel_id: Optional[int] = None,
+) -> Report:
+    items = extraction["items"]
+    mode = extraction["mode"]
+    status = extraction["status"]
     report = Report(
-        channel_id=None,
-        workspace_id=None,
-        report_type=payload.report_type,
-        period_start=start_time,
-        period_end=end_time,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        channel_id=channel_id,
+        report_type=report_type,
+        period_start=period_start,
+        period_end=period_end,
         title=title,
-        executive_summary=summary,
+        executive_summary=_summary(len(messages), items),
         status="completed",
         ai_provider=status["provider"] if mode == "ai" else "rules",
         ai_model=status["model"] if mode == "ai" else None,
@@ -187,7 +177,8 @@ async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends
             "mode": mode,
             "requested_provider": status["requested_provider"],
             "message_count": len(messages),
-            "counts": {category: sum(1 for item in items if item["category"] == category) for category in KEY_TO_CATEGORY.values()},
+            "warning": extraction.get("warning"),
+            "counts": {c: sum(1 for item in items if item["category"] == c) for c in KEY_TO_CATEGORY.values()},
         },
     )
     db.add(report)
@@ -195,11 +186,15 @@ async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends
 
     for position, item in enumerate(items):
         references = []
-        if item["msg_index"] is not None:
+        index = item.get("msg_index")
+        if index is not None and 0 <= index < len(messages):
+            source = messages[index]
             references.append(
                 {
-                    "msg_index": item["msg_index"],
-                    "speaker": item.get("speaker"),
+                    "msg_index": index,
+                    "speaker": item.get("speaker") or source.get("user"),
+                    "quote": (source.get("text") or "")[:QUOTE_LIMIT],
+                    "ts": source.get("ts"),
                     "cues": item.get("cues", []),
                 }
             )
@@ -215,21 +210,37 @@ async def generate_demo_report(payload: DemoReportRequest, db: Session = Depends
                 done=False,
             )
         )
-
     db.commit()
     db.refresh(report)
-    stored = (
-        db.query(ReportItem)
-        .filter(ReportItem.report_id == report.id)
-        .order_by(ReportItem.position.asc(), ReportItem.id.asc())
-        .all()
-    )
-    return {
-        "report_id": report.id,
-        "report": serialize_report(report),
-        "items": [serialize_item(item) for item in stored],
-        "mode": mode,
-        "provider": status,
-        "message_count": len(messages),
-        "warning": warning,
-    }
+    return report
+
+
+def _epoch(value: datetime) -> float:
+    return value.replace(tzinfo=timezone.utc).timestamp()
+
+
+def channel_messages(db: Session, channel_id: int, start: datetime, end: datetime) -> List[Dict[str, Any]]:
+    """Synced messages from one channel in [start, end), oldest first. Times are naive UTC."""
+    lo, hi = _epoch(start), _epoch(end)
+    rows = db.query(Message).filter(Message.channel_id == channel_id).all()
+    selected = []
+    for row in rows:
+        try:
+            ts = float(row.slack_message_ts)
+        except (TypeError, ValueError):
+            continue
+        if lo <= ts < hi and (row.text or "").strip():
+            selected.append((ts, row))
+    selected.sort(key=lambda pair: pair[0])
+    selected = selected[-MAX_MESSAGES:]
+    result = []
+    for ts, row in selected:
+        data = row.message_data or {}
+        result.append(
+            {
+                "user": data.get("user_name") or data.get("user") or "unknown",
+                "text": row.text,
+                "ts": row.slack_message_ts,
+            }
+        )
+    return result

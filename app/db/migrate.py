@@ -14,6 +14,13 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 _ADDITIONS: Dict[str, Dict[str, str]] = {
+    "accounts": {"email_verified_at": "DATETIME"},
+    "workspaces": {"organization_id": "INTEGER REFERENCES organizations(id)"},
+    "reports": {"organization_id": "INTEGER REFERENCES organizations(id)"},
+    "oauth_states": {
+        "organization_id": "INTEGER REFERENCES organizations(id)",
+        "account_id": "INTEGER REFERENCES accounts(id)",
+    },
     "report_items": {
         "done": "BOOLEAN NOT NULL DEFAULT 0",
         "confidence": "FLOAT",

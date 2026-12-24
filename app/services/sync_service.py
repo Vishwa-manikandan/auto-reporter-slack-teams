@@ -1,14 +1,14 @@
 import asyncio
-from datetime import datetime
-from typing import List, Dict, Any
+from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
+from app.core.clock import utcnow
 from app.models.channel import Channel
 from app.models.message import Message
 from app.models.sync_state import SyncState
 from app.models.workspace import Workspace
-from app.services.slack_service import SlackService, SlackServiceFactory, SlackRateLimitError, SlackAuthError
+from app.services.slack_service import SlackAuthError, SlackRateLimitError, SlackService, SlackServiceFactory
 
 
 class SyncService:
@@ -37,6 +37,8 @@ class SyncService:
         except Exception as e:
             return {"synced_count": 0, "new_messages": 0, "status": "failed", "error": str(e)}
 
+        await self._annotate_user_names(service, messages)
+
         try:
             new_count, updated_count = await self.store_messages(channel_id, messages)
         except Exception as e:
@@ -51,7 +53,7 @@ class SyncService:
                 # Update checkpoint to latest ts
                 latest_ts = messages[0].get("ts") if messages else sync_state.last_sync_ts
                 sync_state.last_sync_ts = latest_ts
-            sync_state.synced_at = datetime.utcnow()
+            sync_state.synced_at = utcnow()
             self.db.commit()
         except Exception:
             self.db.rollback()
@@ -100,6 +102,25 @@ class SyncService:
                 await asyncio.sleep(1)
                 continue
         raise Exception("Failed to fetch messages after retries")
+
+    async def _annotate_user_names(self, service: SlackService, messages: List[Dict[str, Any]]) -> None:
+        """Add a readable "user_name" to each message, so reports name people, not ids."""
+        names: Dict[str, str] = {}
+        for msg in messages:
+            uid = msg.get("user")
+            if not uid or uid in names:
+                continue
+            try:
+                info = await service.client.users_info(user=uid)
+                user = info.get("user") or {}
+                profile = user.get("profile") or {}
+                names[uid] = profile.get("display_name") or user.get("name") or profile.get("real_name") or uid
+            except Exception:
+                names[uid] = uid  # keep syncing; the id is still a valid reference
+        for msg in messages:
+            uid = msg.get("user")
+            if uid:
+                msg["user_name"] = names.get(uid, uid)
 
     async def deduplicate_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen = set()

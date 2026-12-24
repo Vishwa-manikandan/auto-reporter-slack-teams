@@ -1,0 +1,11 @@
+.git
+.github
+.env
+**/__pycache__
+**/*.pyc
+*.db
+node_modules
+packages/*/node_modules
+electron
+renderer
+docs/images

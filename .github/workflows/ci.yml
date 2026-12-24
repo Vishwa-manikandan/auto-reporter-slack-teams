@@ -9,13 +9,17 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Install dependencies
@@ -27,6 +31,11 @@ jobs:
       - name: Lint
         run: ruff check app eval tests
 
+      - name: Dependency audit
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+
       - name: Unit tests
         run: python -m pytest -q
 
@@ -36,5 +45,32 @@ jobs:
       - name: Upload evaluation results
         uses: actions/upload-artifact@v4
         with:
-          name: eval-results
+          name: eval-results-py${{ matrix.python-version }}
           path: eval/results.json
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ar
+          POSTGRES_PASSWORD: ar
+          POSTGRES_DB: ar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ar -d ar"
+          --health-interval 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Tests against Postgres
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://ar:ar@localhost:5432/ar
+        run: python -m pytest -q

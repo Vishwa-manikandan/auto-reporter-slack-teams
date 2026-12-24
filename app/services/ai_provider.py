@@ -16,20 +16,6 @@ class AIProvider(ABC):
         pass
 
 
-class MockAIProvider(AIProvider):
-    async def generate(self, messages: List[Dict[str, Any]], prompt: str, **kwargs) -> str:
-        return json.dumps({
-            "executive_summary": "Mock response - no AI provider configured.",
-            "decisions": [],
-            "action_items": [],
-            "blockers": [],
-            "project_updates": [],
-            "important_discussions": [],
-            "follow_ups": [],
-            "source_references": []
-        })
-
-
 class OpenAIProvider(AIProvider):
     def __init__(self):
         self.api_key = getattr(settings, "AI_API_KEY", None) or os.getenv("AI_API_KEY")
@@ -65,7 +51,7 @@ class OpenAIProvider(AIProvider):
 class AnthropicProvider(AIProvider):
     def __init__(self):
         self.api_key = getattr(settings, "AI_API_KEY", None) or os.getenv("AI_API_KEY")
-        self.model = getattr(settings, "AI_MODEL", None) or os.getenv("AI_MODEL", "claude-3-5-sonnet-20241022")
+        self.model = getattr(settings, "AI_MODEL", None) or os.getenv("AI_MODEL", "claude-sonnet-5-5")
         self.base_url = getattr(settings, "AI_API_BASE_URL", None) or os.getenv("AI_API_BASE_URL", "https://api.anthropic.com/v1")
         self.timeout = int(getattr(settings, "AI_REQUEST_TIMEOUT", None) or os.getenv("AI_REQUEST_TIMEOUT", "60"))
 
@@ -96,7 +82,7 @@ class AnthropicProvider(AIProvider):
 
 class OllamaProvider(AIProvider):
     def __init__(self):
-        self.model = getattr(settings, "AI_MODEL", None) or os.getenv("AI_MODEL", "llama2")
+        self.model = getattr(settings, "AI_MODEL", None) or os.getenv("AI_MODEL", "llama3.2")
         self.base_url = getattr(settings, "AI_API_BASE_URL", None) or os.getenv("AI_API_BASE_URL", "http://localhost:11434/v1")
         self.timeout = int(getattr(settings, "AI_REQUEST_TIMEOUT", None) or os.getenv("AI_REQUEST_TIMEOUT", "120"))
 
@@ -124,30 +110,18 @@ class OllamaProvider(AIProvider):
 
 
 class AIProviderFactory:
+    """Builds the configured model provider.
+
+    There is no stub provider: when no model is configured, callers use the
+    deterministic rule extractor instead (see app.services.ai_status).
+    """
+
+    _PROVIDERS = {"anthropic": "AnthropicProvider", "ollama": "OllamaProvider", "openai": "OpenAIProvider"}
+
     @staticmethod
     def create(provider: Optional[str] = None) -> AIProvider:
-        provider = provider or getattr(settings, "AI_PROVIDER", None) or os.getenv("AI_PROVIDER", "mock")
-        provider = provider.lower()
-        if provider == "anthropic":
-            try:
-                return AnthropicProvider()
-            except Exception:
-                pass
-        if provider == "ollama":
-            try:
-                return OllamaProvider()
-            except Exception:
-                pass
-        if provider == "openai":
-            try:
-                return OpenAIProvider()
-            except Exception:
-                pass
-        if os.getenv("AI_API_KEY"):
-            try:
-                return OpenAIProvider()
-            except Exception:
-                pass
-        if provider == "mock":
-            return MockAIProvider()
-        return MockAIProvider()
+        name = (provider or getattr(settings, "AI_PROVIDER", None) or "").strip().lower()
+        cls_name = AIProviderFactory._PROVIDERS.get(name)
+        if cls_name is None:
+            raise AIProviderError(f"No model provider configured (AI_PROVIDER={name or 'unset'})")
+        return globals()[cls_name]()

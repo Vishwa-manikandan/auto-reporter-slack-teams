@@ -29,9 +29,10 @@ class SlackRateLimitError(SlackServiceError):
 
 class SlackService:
     def __init__(self, token: Optional[str] = None):
-        self.token = token or settings.SLACK_BOT_TOKEN
+        # Tokens come from each organization's own OAuth install; there is no server-wide fallback.
+        self.token = token
         if not self.token:
-            raise SlackAuthError("Slack bot token is not configured")
+            raise SlackAuthError("No Slack token for this workspace")
         self.client = AsyncWebClient(token=self.token, timeout=settings.SLACK_API_TIMEOUT)
 
     async def test_auth(self) -> Dict[str, Any]:

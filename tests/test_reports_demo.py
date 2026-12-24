@@ -1,12 +1,7 @@
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 import app.models  # noqa: F401  (registers models on Base.metadata)
 from app.core.config import settings
-from app.db.session import Base, get_db
-from app.main import app
 
 DEMO_PAYLOAD = {
     "messages": [
@@ -19,38 +14,11 @@ DEMO_PAYLOAD = {
 
 @pytest.fixture(autouse=True)
 def deterministic_settings(monkeypatch):
-    monkeypatch.setattr(settings, "AI_PROVIDER", "mock")
-    monkeypatch.setattr(settings, "SLACK_BOT_TOKEN", "")
-    monkeypatch.setattr(settings, "SLACK_CHANNEL_ID", "")
-
-
-@pytest.fixture()
-def client(tmp_path):
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'test.db'}",
-        connect_args={"check_same_thread": False},
-    )
-    Base.metadata.create_all(bind=engine)
-    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-    def override_get_db():
-        db = testing_session()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_get_db
-    try:
-        with TestClient(app) as test_client:
-            yield test_client
-    finally:
-        app.dependency_overrides.clear()
-        engine.dispose()
+    monkeypatch.setattr(settings, "AI_PROVIDER", "rules")
 
 
 def create_report(client):
-    response = client.post("/api/v1/demo/report", json=DEMO_PAYLOAD)
+    response = client.post("/api/v1/reports/from-text", json=DEMO_PAYLOAD)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -59,8 +27,8 @@ def test_ai_status_reports_mock_provider(client):
     response = client.get("/api/v1/ai/status")
     assert response.status_code == 200
     data = response.json()
-    assert data["provider"] == "mock"
-    assert data["requested_provider"] == "mock"
+    assert data["provider"] == "rules"
+    assert data["requested_provider"] == "rules"
     assert data["live"] is False
 
 
@@ -177,18 +145,21 @@ def test_unknown_export_format_is_rejected(client):
     assert response.status_code == 400
 
 
-def test_slack_post_without_token_explains_the_fix(client):
+def test_slack_post_without_connection_explains_the_fix(client):
     data = create_report(client)
-    response = client.post(
-        "/api/v1/slack/post",
-        json={"report_id": data["report_id"], "channel": "C123"},
-    )
+    response = client.post("/api/v1/slack/post", json={"report_id": data["report_id"], "channel_id": 1})
+    assert response.status_code == 404  # channel 1 is not this organization's
+
+
+def test_slack_post_needs_a_channel(client):
+    data = create_report(client)
+    response = client.post("/api/v1/slack/post", json={"report_id": data["report_id"]})
     assert response.status_code == 400
-    assert "Slack token" in response.json()["detail"]
+    assert "channel" in response.json()["detail"].lower()
 
 
 def test_demo_requires_messages(client):
-    response = client.post("/api/v1/demo/report", json={"messages": []})
+    response = client.post("/api/v1/reports/from-text", json={"messages": []})
     assert response.status_code == 422
 
 def test_exports_carry_provenance_and_confidence_meaning(client):

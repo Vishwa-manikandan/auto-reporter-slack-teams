@@ -174,14 +174,11 @@ async def test_get_channels_network_error():
 
 @pytest.mark.asyncio
 async def test_missing_token_error():
-    from app.core import config
-    original = config.settings.SLACK_BOT_TOKEN
-    try:
-        config.settings.SLACK_BOT_TOKEN = ""
-        with pytest.raises(SlackAuthError):
-            SlackService()
-    finally:
-        config.settings.SLACK_BOT_TOKEN = original
+    # There is no server-wide fallback token: each organization uses its own.
+    with pytest.raises(SlackAuthError):
+        SlackService()
+    with pytest.raises(SlackAuthError):
+        SlackService(token="")
 
 
 @pytest.mark.asyncio
