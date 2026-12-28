@@ -13,9 +13,20 @@ class Settings(BaseSettings):
     SLACK_CLIENT_SECRET: str = ""
     SLACK_SIGNING_SECRET: str = ""
     SLACK_API_TIMEOUT: float = 30.0
+    # Where Slack lives. Change only for Slack GovSlack (slack-gov.com) or a local test double.
+    SLACK_API_URL: str = "https://slack.com/api/"
+    SLACK_AUTHORIZE_URL: str = "https://slack.com/oauth/v2/authorize"
     SLACK_REDIRECT_URI: str = ""
     # history scopes are required to read messages; channels:join lets the app join public channels it is asked to report on
     SLACK_SCOPES: str = "channels:read,channels:history,channels:join,groups:read,groups:history,chat:write,users:read"
+
+    # Automatic reports. Turn off in extra API replicas if you run a separate worker.
+    SCHEDULER_ENABLED: bool = True
+    # Apply database migrations when the app starts. Turn off if you run `alembic upgrade head` yourself.
+    RUN_MIGRATIONS_ON_START: bool = True
+    # How far back the first sync of a channel reaches.
+    FIRST_SYNC_DAYS: int = 30
+    SCHEDULER_INTERVAL_SECONDS: int = 60
 
     # Customer accounts and sessions
     SESSION_COOKIE_NAME: str = "ar_session"
@@ -32,6 +43,9 @@ class Settings(BaseSettings):
     INVITE_TTL_DAYS: int = 7
     # Public address of the app, used to build links in emails (no trailing slash).
     APP_BASE_URL: str = "http://localhost:8000"
+    # Shown on the privacy and terms pages: who runs this server, and how to reach them.
+    OPERATOR_NAME: str = "the team that runs this Auto-Reporter server"
+    CONTACT_EMAIL: str = ""
 
     # Email. "smtp" sends real mail; "console" writes emails to the server log
     # and is only for local development.

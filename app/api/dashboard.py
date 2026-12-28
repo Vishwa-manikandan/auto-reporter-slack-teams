@@ -16,6 +16,8 @@ from app.models.channel import Channel
 from app.models.message import Message
 from app.models.report import Report
 from app.models.report_item import ReportItem
+from app.models.schedule import ReportSchedule
+from app.services import scheduler
 from app.services.report_export import CATEGORY_ORDER
 
 router = APIRouter()
@@ -152,7 +154,20 @@ def dashboard(ctx: AuthContext = Depends(get_verified_auth), db: Session = Depen
     if selected:
         total_messages = db.query(func.count(Message.id)).filter(Message.channel_id.in_([c.id for c in selected])).scalar() or 0
 
+    upcoming = (
+        db.query(ReportSchedule)
+        .filter(ReportSchedule.organization_id == org, ReportSchedule.enabled.is_(True), ReportSchedule.next_run_at.isnot(None))
+        .order_by(ReportSchedule.next_run_at)
+        .first()
+    )
+    upcoming_channel = db.get(Channel, upcoming.channel_id) if upcoming else None
+
     return {
+        "next_schedule": {
+            "channel_name": upcoming_channel.name,
+            "description": scheduler.describe(upcoming),
+            "next_run_at": _iso(upcoming.next_run_at),
+        } if upcoming and upcoming_channel else None,
         "setup": {
             "slack_connected": workspace is not None,
             "workspace_name": workspace.name if workspace else None,

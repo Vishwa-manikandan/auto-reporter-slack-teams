@@ -1,17 +1,20 @@
+import asyncio
+import html
+import contextlib
 import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import api_router
 from app.core.config import settings
-from app.db.migrate import ensure_schema
-from app.db.session import Base, check_db_connection, engine
+from app.db.migrate import run_migrations
+from app.db.session import check_db_connection, engine
 
 logger = logging.getLogger("auto_reporter")
 
@@ -20,10 +23,8 @@ logger = logging.getLogger("auto_reporter")
 async def lifespan(_app: FastAPI):
     import app.models  # noqa: F401  (registers models on Base.metadata)
 
-    Base.metadata.create_all(bind=engine)
-    applied = ensure_schema(engine)
-    if applied:
-        logger.info("Applied schema additions: %s", ", ".join(applied))
+    if settings.RUN_MIGRATIONS_ON_START:
+        run_migrations(engine)
     from app.services import email_service
 
     if not email_service.delivery_configured():
@@ -33,7 +34,17 @@ async def lifespan(_app: FastAPI):
         )
     if settings.APP_BASE_URL.startswith("http://localhost"):
         logger.warning("APP_BASE_URL is %s; links in emails will only work on this machine.", settings.APP_BASE_URL)
+    task = None
+    if settings.SCHEDULER_ENABLED:
+        from app.db.session import SessionLocal
+        from app.services import scheduler
+
+        task = asyncio.create_task(scheduler.run_forever(SessionLocal))
     yield
+    if task is not None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(
@@ -94,9 +105,29 @@ async def serve_ui():
     return JSONResponse(status_code=404, content={"detail": "Web UI not found"})
 
 
+PAGES = web_dir / "pages"
+LEGAL_TITLES = {"privacy": "Privacy policy", "terms": "Terms of use"}
+
+
 @app.get("/", include_in_schema=False)
-async def root():
-    return RedirectResponse(url="/ui/")
+async def root(request: Request):
+    # Signed-in people go straight to the app; everyone else sees the front page.
+    if request.cookies.get(settings.SESSION_COOKIE_NAME) or not (PAGES / "home.html").exists():
+        return RedirectResponse(url="/ui/")
+    return FileResponse(str(PAGES / "home.html"))
+
+
+@app.get("/privacy", include_in_schema=False)
+@app.get("/terms", include_in_schema=False)
+async def legal_page(request: Request):
+    name = request.url.path.strip("/")
+    body = (PAGES / f"{name}.html").read_text(encoding="utf-8")
+    contact = settings.CONTACT_EMAIL.strip()
+    page = (PAGES / "legal.html").read_text(encoding="utf-8")
+    page = page.replace("{{TITLE}}", LEGAL_TITLES[name]).replace("{{BODY}}", body)
+    page = page.replace("{{OPERATOR}}", html.escape(settings.OPERATOR_NAME.strip() or "the team that runs this Auto-Reporter server"))
+    page = page.replace("{{CONTACT}}", f'<a href="mailto:{html.escape(contact)}">{html.escape(contact)}</a>' if contact else "ask the people who gave you access")
+    return HTMLResponse(page)
 
 
 @app.get("/health")

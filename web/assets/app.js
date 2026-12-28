@@ -94,6 +94,10 @@
     });
   }
 
+  function browserZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }
+  }
+
   function busy(button, label) {
     var original = button.textContent;
     button.disabled = true;
@@ -122,6 +126,7 @@
         minlength: signup ? 10 : null
       }),
       signup ? h("p", { class: "hint", text: "At least 10 characters." }) : null,
+      signup ? h("p", { class: "hint" }, "By creating an account you agree to the ", h("a", { href: "/terms", text: "terms" }), " and ", h("a", { href: "/privacy", text: "privacy policy" }), ".") : null,
       signup ? null : h("p", { class: "small", style: "text-align:right;margin-top:-6px" }, h("a", { href: "#/forgot", text: "Forgot password?" })),
       h("div", { class: "field" }),
       h("button", { class: "primary", type: "submit", style: "width:100%", text: signup ? "Create account" : "Sign in" })
@@ -132,7 +137,7 @@
       errorSlot.textContent = "";
       var get = function (id) { return form.querySelector("#" + id).value; };
       var payload = signup
-        ? { name: get("name"), organization_name: get("org"), email: get("email"), password: get("password") }
+        ? { name: get("name"), organization_name: get("org"), email: get("email"), password: get("password"), timezone: browserZone() }
         : { email: get("email"), password: get("password") };
       var done = busy(form.querySelector("button[type=submit]"), signup ? "Creating account…" : "Signing in…");
       api("POST", signup ? "/account/signup" : "/account/login", payload)
@@ -169,7 +174,8 @@
       h("div", { class: "auth" },
         h("div", { class: "auth-card" },
           h("div", { class: "brand" }, h("div", { class: "logo", "aria-hidden": "true", text: "A" }), h("h1", { text: "Auto-Reporter" })),
-          h("div", { class: "card" }, content))));
+          h("div", { class: "card" }, content),
+          h("p", { class: "auth-foot small muted" }, h("a", { href: "/", text: "About Auto-Reporter" }), " · ", h("a", { href: "/privacy", text: "Privacy" }), " · ", h("a", { href: "/terms", text: "Terms" })))));
   }
 
   function passwordField(id, label, autocomplete) {
@@ -411,6 +417,7 @@
     { hash: "#/", label: "Overview", icon: "home" },
     { hash: "#/reports", label: "Reports", icon: "reports" },
     { hash: "#/new", label: "New report", icon: "plus" },
+    { hash: "#/schedules", label: "Schedules", icon: "cal" },
     { hash: "#/setup", label: "Slack setup", icon: "setup" },
     { hash: "#/team", label: "Team", icon: "team" }
   ];
@@ -1041,7 +1048,13 @@
           h("div", { class: "grow" },
             h("strong", { text: hasChannels ? (lastSeen ? "Latest message " + timeAgo(lastSeen) : "Nothing synced yet") : "No channels yet" }),
             h("div", { class: "muted small", text: hasChannels ? "Sync to bring in new messages before you make a report." : "Connect Slack and pick the channels your team talks in." })),
-          hasChannels ? syncButton("Sync now", "soft") : h("a", { class: "button soft", href: "#/setup", text: "Set up" })));
+          hasChannels ? syncButton("Sync now", "soft") : h("a", { class: "button soft", href: "#/setup", text: "Set up" })),
+        hasChannels ? h("div", { class: "next-row" },
+          h("div", { class: "next-badge" }, icon("cal", 16)),
+          h("div", { class: "grow" },
+            h("strong", { text: d.next_schedule ? "Next report " + formatDate(d.next_schedule.next_run_at) : "No automatic reports yet" }),
+            h("div", { class: "muted small", text: d.next_schedule ? "#" + d.next_schedule.channel_name + " · " + d.next_schedule.description : "Have a report made and shared for you every day or week." })),
+          h("a", { class: "button soft", href: "#/schedules", text: d.next_schedule ? "Schedules" : "Set one up" })) : null);
 
       // 4. Open action items and channels.
       var priorityRows = d.priorities.map(function (item) {
@@ -1189,7 +1202,216 @@
     }).catch(function (err) { if (err.status !== 401) set(body, alertBox("error", err.message)); });
   }
 
+  // ------------------------------------------------------------- schedules
+
+  var WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  function scheduleStatus(s) {
+    if (!s) return h("p", { class: "muted small", text: "No automatic report for this channel." });
+    var parts = [];
+    if (s.enabled && s.next_run_at) parts.push(h("span", null, h("strong", { text: "Next: " }), formatDate(s.next_run_at) + " your time"));
+    if (s.last_run_at) {
+      var label = { ok: "Last report made", skipped: "Last run: nothing new to report", failed: "Last run failed" }[s.last_status] || "Last run";
+      parts.push(h("span", { class: s.last_status === "failed" ? "status-failed" : null }, label + " " + formatDate(s.last_run_at)));
+    }
+    return h("div", { class: "sched-status small" },
+      parts.length ? parts : h("span", { class: "muted", text: "Hasn't run yet." }),
+      s.last_status === "failed" && s.last_error ? alertBox("error", s.last_error) : null,
+      s.last_report_id && s.last_status === "ok" ? h("a", { href: "#/reports/" + s.last_report_id, text: "Open the last report" }) : null);
+  }
+
+  function scheduleCard(entry, data, reload) {
+    var s = entry.schedule;
+    var prefix = "sched-" + entry.channel_id + "-";
+    var title = h("div", { class: "row" },
+      h("div", { class: "grow" },
+        h("h2", { class: "sched-title" }, icon(entry.is_private ? "lock" : "hash", 16), h("span", { text: entry.channel_name })),
+        h("p", { class: "muted small", text: s ? s.description + " (" + data.timezone + ")" + (s.enabled ? "" : " · paused") : "Off" })),
+      s && s.enabled ? h("span", { class: "pill pill-ok", text: "On" }) : h("span", { class: "pill", text: "Off" }));
+
+    if (!data.can_manage) return h("section", { class: "card sched" }, title, scheduleStatus(s));
+
+    var freq = h("select", { id: prefix + "freq" },
+      h("option", { value: "off", selected: !s, text: "Off" }),
+      h("option", { value: "daily", selected: s && s.frequency === "daily", text: "Every day" }),
+      h("option", { value: "weekly", selected: s && s.frequency === "weekly", text: "Once a week" }));
+    var day = h("select", { id: prefix + "day" }, WEEKDAYS.map(function (name, i) {
+      return h("option", { value: i, selected: (s ? s.weekday : 0) === i, text: name });
+    }));
+    var time = h("input", { id: prefix + "time", type: "time", required: true, value: s ? pad2(s.hour) + ":" + pad2(s.minute) : "09:00" });
+    var slack = h("input", { id: prefix + "slack", type: "checkbox", checked: s ? s.post_to_slack : true });
+    var email = h("input", { id: prefix + "email", type: "checkbox", checked: s ? s.email_team : false });
+    var dayField = h("div", { class: "field" }, h("label", { for: prefix + "day", text: "Day" }), day);
+    var details = h("div", { class: "sched-details" },
+      dayField,
+      h("div", { class: "field" }, h("label", { for: prefix + "time", text: "Time (" + data.timezone + ")" }), time),
+      h("div", { class: "checks" },
+        h("label", { class: "opt" }, slack, " Post it in #" + entry.channel_name),
+        h("label", { class: "opt" }, email, " Email it to the team")));
+    var status = h("div");
+    var saveButton = h("button", { type: "submit", class: "primary", text: "Save" });
+    var runButton = s ? h("button", { type: "button", text: "Run now", title: "Make and share a report now. The schedule stays the same." }) : null;
+    var form = h("form", { class: "sched-form", novalidate: true },
+      h("div", { class: "field" }, h("label", { for: prefix + "freq", text: "Repeat" }), freq),
+      details,
+      h("div", { class: "row" }, saveButton, runButton));
+
+    function sync() {
+      details.hidden = freq.value === "off";
+      dayField.hidden = freq.value !== "weekly";
+    }
+    freq.addEventListener("change", sync);
+    sync();
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      status.textContent = "";
+      var done = busy(saveButton, "Saving…");
+      var request;
+      if (freq.value === "off") {
+        request = s ? api("DELETE", "/schedules/" + entry.channel_id) : Promise.resolve(null);
+      } else {
+        var hm = (time.value || "").split(":");
+        if (hm.length < 2) { done(); set(status, alertBox("error", "Choose a time.")); return; }
+        request = api("PUT", "/schedules/" + entry.channel_id, {
+          frequency: freq.value, weekday: Number(day.value), hour: Number(hm[0]), minute: Number(hm[1]),
+          post_to_slack: slack.checked, email_team: email.checked, enabled: true
+        });
+      }
+      request.then(function (res) {
+        done();
+        if (res && res.schedule && !res.schedule.post_to_slack && !res.schedule.email_team) toast("Saved. Reports will be made but not shared; open them under Reports.");
+        else toast(freq.value === "off" ? "Automatic report turned off for #" + entry.channel_name + "." : "Saved. " + res.schedule.description + ".");
+        reload();
+      }).catch(function (err) { done(); if (err.status !== 401) set(status, alertBox("error", err.message)); });
+    });
+
+    if (runButton) runButton.addEventListener("click", function () {
+      status.textContent = "";
+      var done = busy(runButton, "Running…");
+      api("POST", "/schedules/" + entry.channel_id + "/run").then(function (res) {
+        done();
+        var r = res.result || {};
+        if (r.status === "ok") toast("Report made" + (r.posted ? " and posted in Slack" : "") + (r.emailed ? ", emailed to " + plural(r.emailed, "person", "people") : "") + ".");
+        else if (r.status === "skipped") toast("No new messages since the last report, so nothing was sent.");
+        else toast("That run failed. The reason is shown on the card.", true);
+        reload();
+      }).catch(function (err) { done(); if (err.status !== 401) set(status, alertBox("error", err.message)); });
+    });
+
+    return h("section", { class: "card sched" }, title, status, form, scheduleStatus(s));
+  }
+
+  function renderSchedules() {
+    var body = h("div", { class: "sched-grid" }, h("p", { class: "muted", text: "Loading schedules…" }));
+    shell("#/schedules", [pageHead("Automatic reports", "Have a report made from each channel and shared on a regular schedule."), body]);
+
+    function load() {
+      api("GET", "/schedules").then(function (data) {
+        if (!data.channels.length) {
+          set(body, h("div", { class: "card empty-state" },
+            h("h2", { text: "No channels yet" }),
+            h("p", { class: "muted", text: "Choose the Slack channels you want reports on, then come back to put them on a schedule." }),
+            h("a", { class: "button primary", href: "#/setup", text: "Go to Slack setup" })));
+          return;
+        }
+        set(body,
+          data.channels.map(function (entry) { return scheduleCard(entry, data, load); }),
+          data.can_manage
+            ? h("p", { class: "hint span-all", text: "Times use your organization's time zone, " + data.timezone + ". Change it under Settings. Each run syncs the channel first and skips the report when nothing new was said." })
+            : h("p", { class: "hint span-all", text: "Only owners can change schedules." }));
+      }).catch(function (err) { if (err.status !== 401) set(body, alertBox("error", err.message)); });
+    }
+    load();
+  }
+
   // --------------------------------------------------------------- account
+
+  function zoneOptions(current) {
+    var zones = [];
+    try { zones = Intl.supportedValuesOf("timeZone"); } catch (e) { zones = []; }
+    if (zones.indexOf("UTC") < 0) zones.unshift("UTC");
+    if (current && zones.indexOf(current) < 0) zones.unshift(current);
+    return zones.map(function (z) { return h("option", { value: z, selected: z === current, text: z.replace(/_/g, " ") }); });
+  }
+
+  function signedOutAfterDelete(message) {
+    state.me = null;
+    // replaceState doesn't fire hashchange, so the notice isn't overwritten by a re-render.
+    history.replaceState(null, "", "/ui/");
+    renderAuth("signin", message);
+  }
+
+  function organizationSection(me) {
+    var owner = me.organization.role === "owner";
+    var orgStatus = h("div");
+    var orgForm = h("form", { novalidate: true },
+      h("div", { class: "field" }, h("label", { for: "org-name", text: "Organization name" }),
+        h("input", { id: "org-name", type: "text", maxlength: 120, value: me.organization.name, disabled: !owner })),
+      h("div", { class: "field" }, h("label", { for: "org-tz", text: "Time zone" }),
+        h("select", { id: "org-tz", disabled: !owner }, zoneOptions(me.organization.timezone || "UTC")),
+        h("p", { class: "hint", text: "Automatic reports run on this clock." })),
+      owner ? h("button", { type: "submit", text: "Save" }) : h("p", { class: "hint", text: "Only owners can change these." }));
+    orgForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      orgStatus.textContent = "";
+      var done = busy(orgForm.querySelector("button"), "Saving…");
+      api("PATCH", "/organization", { name: orgForm.querySelector("#org-name").value, timezone: orgForm.querySelector("#org-tz").value })
+        .then(function () { return api("GET", "/account/me"); })
+        .then(function (fresh) { done(); state.me = fresh; toast("Organization saved."); renderAccount(); })
+        .catch(function (err) { done(); if (err.status !== 401) set(orgStatus, alertBox("error", err.message)); });
+    });
+    return h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Organization" }), orgStatus, orgForm);
+  }
+
+  function dataSection(me) {
+    var owner = me.organization.role === "owner";
+    var cards = [h("div", { class: "card row" },
+      h("div", { class: "grow" }, h("strong", { text: "Download your data" }),
+        h("p", { class: "muted small", text: owner
+          ? "One JSON file with " + me.organization.name + "'s reports, synced messages, channels, schedules and members. Slack tokens are never included."
+          : "Ask an owner of " + me.organization.name + " for a copy of its data." })),
+      owner ? h("a", { class: "button", href: "/api/v1/organization/export", download: "", text: "Download" }) : null)];
+
+    if (owner) {
+      var orgStatus = h("div");
+      var orgForm = h("form", { class: "danger-form", novalidate: true },
+        h("div", { class: "field" }, h("label", { for: "del-org-name", text: "Type the organization name, " + me.organization.name + ", to confirm" }),
+          h("input", { id: "del-org-name", type: "text", autocomplete: "off" })),
+        passwordField("del-org-pw", "Your password", "current-password"),
+        h("button", { type: "submit", class: "danger", text: "Delete organization" }));
+      orgForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        orgStatus.textContent = "";
+        var done = busy(orgForm.querySelector("button"), "Deleting…");
+        api("POST", "/organization/delete", { confirm_name: orgForm.querySelector("#del-org-name").value, password: orgForm.querySelector("#del-org-pw").value })
+          .then(function () { signedOutAfterDelete(me.organization.name + " and all its data were deleted."); })
+          .catch(function (err) { done(); if (err.status !== 401) set(orgStatus, alertBox("error", err.message)); });
+      });
+      cards.push(h("details", { class: "card danger-zone" },
+        h("summary", null, h("strong", { text: "Delete " + me.organization.name }), h("span", { class: "muted small", text: " Removes every report, message, schedule and member, and disconnects Slack. This can't be undone." })),
+        orgStatus, orgForm));
+    }
+
+    var acctStatus = h("div");
+    var acctForm = h("form", { class: "danger-form", novalidate: true },
+      passwordField("del-acct-pw", "Your password", "current-password"),
+      h("button", { type: "submit", class: "danger", text: "Delete my account" }));
+    acctForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      acctStatus.textContent = "";
+      var done = busy(acctForm.querySelector("button"), "Deleting…");
+      api("POST", "/account/delete", { password: acctForm.querySelector("#del-acct-pw").value })
+        .then(function () { signedOutAfterDelete("Your account was deleted."); })
+        .catch(function (err) { done(); if (err.status !== 401) set(acctStatus, alertBox("error", err.message)); });
+    });
+    cards.push(h("details", { class: "card danger-zone" },
+      h("summary", null, h("strong", { text: "Delete my account" }), h("span", { class: "muted small", text: " Signs you out everywhere and removes you from every organization. Organizations where you're the only person are deleted too." })),
+      acctStatus, acctForm));
+    return cards;
+  }
 
   function renderAccount() {
     var me = state.me;
@@ -1222,13 +1444,17 @@
         .catch(function (err) { done(); set(pwStatus, alertBox("error", err.message)); });
     });
 
-    shell("#/account", [pageHead("Your account", null),
+    shell("#/account", [pageHead("Settings", "Your account and " + me.organization.name + "."),
       h("div", { class: "cols" },
         h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Profile" }), nameStatus, nameForm),
         h("div", { class: "card" }, h("h2", { style: "margin-bottom:12px", text: "Password" }), pwStatus, pwForm)),
-      h("div", { class: "card row", style: "margin-top:16px" },
-        h("div", { class: "grow" }, h("strong", { text: "Sign out" }), h("p", { class: "muted small", text: "Signed in as " + me.account.email + " in " + me.organization.name + "." })),
-        h("button", { type: "button", text: "Sign out of this browser", onclick: signOut }))]);
+      h("div", { class: "cols", style: "margin-top:16px" },
+        organizationSection(me),
+        h("div", { class: "card row", style: "align-self:start" },
+          h("div", { class: "grow" }, h("strong", { text: "Sign out" }), h("p", { class: "muted small", text: "Signed in as " + me.account.email + " in " + me.organization.name + "." })),
+          h("button", { type: "button", text: "Sign out of this browser", onclick: signOut }))),
+      h("h2", { class: "section-title", text: "Your data" }),
+      h("div", { class: "stack" }, dataSection(me))]);
   }
 
   // ----------------------------------------------------------------- router
@@ -1252,11 +1478,12 @@
     if (path === "/reset") return renderReset();
     if (path === "/forgot") return renderForgot();
     if (path === "/invite") return renderInvite();
-    if (!state.me) return renderAuth("signin");
+    if (!state.me) return renderAuth(path === "/signup" ? "signup" : "signin");
     var resume = sessionStorageTake("after_signin");
     if (resume) { location.hash = resume; return; }
     if (state.me.verification_required && !state.me.account.email_verified) return renderVerifyGate();
     if (path === "/team") return renderTeam();
+    if (path === "/schedules") return renderSchedules();
     if (path === "/account") return renderAccount();
     var match = path.match(/^\/reports\/(\d+)$/);
     if (match) return renderReport(match[1]);

@@ -1,28 +1,13 @@
-# Architecture Inventory
+# Architecture
 
-## Project Structure
+One FastAPI process serves the API (`/api/v1`), the web app (`/ui/`) and the public pages (`/`, `/privacy`, `/terms`), and runs the report scheduler.
 
-### FastAPI Backend (`app/`)
-- `app/main.py` - Application entry point
-- `app/core/config.py` - Configuration management
-- `app/db/session.py` - Database session
-- `app/models/` - SQLAlchemy models (8 models)
-- `app/api/` - API routes (auth, slack, sync, reports)
-- `app/services/` - Business logic (slack_service, sync_service, report_generator, ai_provider)
+- `app/api/` - routes: account (sign-up, sign-in, email confirmation, password, deletion), team, auth (Slack OAuth), slack (channels), sync, reports, paste, dashboard, schedules, organization, ai.
+- `app/core/` - settings, authentication and roles (`auth.py`), per-organization queries (`tenancy.py`), token encryption.
+- `app/models/` - SQLAlchemy models. Every customer record hangs off an organization.
+- `app/services/` - Slack client (`slack_service.py`), incremental sync (`sync_service.py`), report extraction (rules or a model), exports, email, the scheduler (`scheduler.py`) and data export/deletion (`data_lifecycle.py`).
+- `migrations/` - Alembic migrations, applied on start (`app/db/migrate.py`).
+- `web/` - the app (`index.html`, `assets/app.js`, `assets/app.css`, no build step) and the public pages (`pages/`).
+- `tests/slack_double.py` - a local stand-in for the Slack Web API and OAuth used by the end-to-end tests.
 
-### CLI Engine (`autoreporter/`, `packages/core/autoreporter/`)
-- Keyword detection, Slack client, aggregation, reporting
-
-### Slack Plugin (`packages/slack-plugin/`)
-- Slack Bolt app with slash commands
-
-### Desktop App (`packages/desktop/`)
-- Electron app with UI
-
-### Mobile App (`packages/mobile/`)
-- React Native app
-
-### Infrastructure
-- `Dockerfile`, `docker-compose.yml`
-- `requirements.txt`, `setup.py`
-- Tests in `tests/`
+The scheduler wakes every `SCHEDULER_INTERVAL_SECONDS`, claims each due schedule with a conditional update (so two processes never run the same one), syncs the channel, makes the report, and posts and/or emails it.

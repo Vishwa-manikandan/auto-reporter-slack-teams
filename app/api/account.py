@@ -65,10 +65,16 @@ class SignupRequest(BaseModel):
     password: str
     name: str = Field(min_length=1, max_length=120)
     organization_name: str = Field(min_length=1, max_length=120)
+    # The browser's time zone, so schedules and dates are right from the start.
+    timezone: str | None = Field(default=None, max_length=64)
 
     _email = field_validator("email")(normalize_email)
     _password = field_validator("password")(check_password)
     _names = field_validator("name", "organization_name")(_required)
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 class LoginRequest(BaseModel):
@@ -230,7 +236,7 @@ def _me(db: Session, account: Account, organization: Organization, role: str, se
             "name": account.name,
             "email_verified": account.email_verified_at is not None,
         },
-        "organization": {"id": organization.id, "name": organization.name, "role": role},
+        "organization": {"id": organization.id, "name": organization.name, "role": role, "timezone": organization.timezone},
         "organizations": _organizations(db, account.id),
         "verification_required": settings.REQUIRE_EMAIL_VERIFICATION,
         "csrf_token": session.csrf_token,
@@ -276,7 +282,10 @@ def signup(payload: SignupRequest, request: Request, response: Response, db: Ses
     if db.query(Account).filter(Account.email == payload.email).first():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists. Sign in instead.")
 
-    organization = Organization(name=payload.organization_name)
+    from app.services.scheduler import zone
+
+    tz = zone(payload.timezone).key if payload.timezone else "UTC"
+    organization = Organization(name=payload.organization_name, timezone=tz)
     account = Account(email=payload.email, name=payload.name, password_hash=hash_password(payload.password))
     db.add_all([organization, account])
     try:
@@ -350,6 +359,47 @@ def switch_organization(payload: SwitchRequest, ctx: AuthContext = Depends(get_a
     ctx.session.organization_id = membership.organization_id
     db.commit()
     return _me(db, ctx.account, membership.organization, membership.role, ctx.session)
+
+
+@router.post("/delete")
+def delete_account(payload: DeleteAccountRequest, response: Response, ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+    """Delete this account. Organizations where it is the only member are deleted with it."""
+    from app.models.oauth_state import OAuthState
+    from app.services.data_lifecycle import delete_organization
+
+    account = ctx.account
+    if not verify_password(payload.password, account.password_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Your password is incorrect")
+    memberships = db.query(Membership).filter(Membership.account_id == account.id).all()
+    solo, blocked = [], []
+    for membership in memberships:
+        others = db.query(Membership).filter(
+            Membership.organization_id == membership.organization_id, Membership.account_id != account.id
+        )
+        if others.count() == 0:
+            solo.append(membership.organization_id)
+        elif membership.role == "owner" and others.filter(Membership.role == "owner").count() == 0:
+            blocked.append(membership.organization.name)
+    if blocked:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You're the only owner of " + ", ".join(blocked) + ". Make someone else an owner first, or delete the organization.",
+        )
+    for org_id in solo:
+        delete_organization(db, org_id)
+    db.query(OAuthState).filter(OAuthState.account_id == account.id).delete(synchronize_session=False)
+    db.query(AccountToken).filter(AccountToken.account_id == account.id).delete(synchronize_session=False)
+    db.query(AuthSession).filter(AuthSession.account_id == account.id).delete(synchronize_session=False)
+    db.query(Membership).filter(Membership.account_id == account.id).delete(synchronize_session=False)
+    db.query(LoginAttempt).filter(LoginAttempt.key.in_([f"email:{account.email}", f"reset:{account.email}"])).delete(synchronize_session=False)
+    db.query(Invitation).filter(Invitation.invited_by_id == account.id).update({Invitation.invited_by_id: None}, synchronize_session=False)
+    from app.models.schedule import ReportSchedule
+
+    db.query(ReportSchedule).filter(ReportSchedule.created_by_id == account.id).update({ReportSchedule.created_by_id: None}, synchronize_session=False)
+    db.query(Account).filter(Account.id == account.id).delete(synchronize_session=False)
+    db.commit()
+    response.delete_cookie(settings.SESSION_COOKIE_NAME, path="/")
+    return {"ok": True, "deleted_organizations": len(solo)}
 
 
 # --- email verification --------------------------------------------------------

@@ -18,6 +18,7 @@ from app.models.report_item import ReportItem
 from app.models.correction import Correction
 from app.models.oauth_state import OAuthState
 from app.models.sync_state import SyncState
+from app.models.schedule import ReportSchedule
 
 __all__ = [
     "Base",
@@ -38,4 +39,5 @@ __all__ = [
     "Correction",
     "OAuthState",
     "SyncState",
+    "ReportSchedule",
 ]

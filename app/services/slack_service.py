@@ -27,13 +27,47 @@ class SlackRateLimitError(SlackServiceError):
     pass
 
 
+# Slack error codes, in words a customer can act on.
+FRIENDLY_ERRORS = {
+    "not_in_channel": "The Auto-Reporter app isn't in this channel. In Slack, type /invite @Auto-Reporter in the channel.",
+    "channel_not_found": "Slack can't find this channel. It may have been deleted or made private.",
+    "is_archived": "This channel is archived in Slack.",
+    "missing_scope": "The Slack app is missing a permission. Disconnect and connect Slack again to grant it.",
+    "token_revoked": "Slack access was removed. Connect Slack again.",
+    "account_inactive": "Slack access was removed. Connect Slack again.",
+}
+
+
+def error_code(e: "SlackApiError") -> str:
+    """Slack's error code, or a short description when Slack (or a proxy) didn't send JSON."""
+    try:
+        return e.response.get("error") or str(e)
+    except Exception:
+        status = getattr(e.response, "status_code", None)
+        return f"unexpected response from Slack (HTTP {status})" if status else str(e)
+
+
+def _translate(e: "SlackApiError") -> "SlackServiceError":
+    error = error_code(e)
+    message = FRIENDLY_ERRORS.get(error)
+    if error in ("invalid_auth", "not_authed", "token_revoked", "account_inactive"):
+        return SlackAuthError(message or "Invalid Slack authentication", error=error, response=e.response)
+    if error in ("missing_scope", "not_in_channel"):
+        return SlackPermissionError(message, error=error, response=e.response)
+    if error == "ratelimited":
+        return SlackRateLimitError("Slack API rate limited", error=error, response=e.response)
+    return SlackServiceError(message or f"Slack API error: {error}", error=error, response=e.response)
+
+
 class SlackService:
     def __init__(self, token: Optional[str] = None):
         # Tokens come from each organization's own OAuth install; there is no server-wide fallback.
         self.token = token
         if not self.token:
             raise SlackAuthError("No Slack token for this workspace")
-        self.client = AsyncWebClient(token=self.token, timeout=settings.SLACK_API_TIMEOUT)
+        self.client = AsyncWebClient(
+            token=self.token, timeout=settings.SLACK_API_TIMEOUT, base_url=settings.SLACK_API_URL.rstrip("/") + "/"
+        )
 
     async def test_auth(self) -> Dict[str, Any]:
         try:
@@ -48,14 +82,7 @@ class SlackService:
                 "url": result.get("url"),
             }
         except SlackApiError as e:
-            error = e.response.get("error") if e.response else str(e)
-            if error == "invalid_auth" or error == "not_authed":
-                raise SlackAuthError("Invalid Slack authentication", error=error, response=e.response)
-            if error == "missing_scope":
-                raise SlackPermissionError("Missing required Slack scope", error=error, response=e.response)
-            if error == "ratelimited":
-                raise SlackRateLimitError("Slack API rate limited", error=error, response=e.response)
-            raise SlackServiceError(f"Slack API error: {error}", error=error, response=e.response)
+            raise _translate(e)
         except Exception as e:
             if isinstance(e, TimeoutError) or "timeout" in str(e).lower():
                 raise SlackServiceError(f"Slack API request timed out: {str(e)}")
@@ -94,14 +121,7 @@ class SlackService:
                     break
                 cursor = next_cursor
             except SlackApiError as e:
-                error = e.response.get("error") if e.response else str(e)
-                if error == "invalid_auth" or error == "not_authed":
-                    raise SlackAuthError("Invalid Slack authentication", error=error, response=e.response)
-                if error == "missing_scope":
-                    raise SlackPermissionError("Missing required Slack scope", error=error, response=e.response)
-                if error == "ratelimited":
-                    raise SlackRateLimitError("Slack API rate limited", error=error, response=e.response)
-                raise SlackServiceError(f"Slack API error: {error}", error=error, response=e.response)
+                raise _translate(e)
             except Exception as e:
                 if isinstance(e, TimeoutError) or "timeout" in str(e).lower():
                     raise SlackServiceError(f"Slack API request timed out: {str(e)}")
@@ -109,27 +129,31 @@ class SlackService:
 
         return channels
 
-    async def get_channel_history(self, channel_id: str, oldest: str = None) -> List[Dict[str, Any]]:
-        try:
-            result = await self.client.conversations_history(
-                channel=channel_id,
-                oldest=oldest,
-                limit=1000,
-            )
-            return result.get("messages", []) or []
-        except SlackApiError as e:
-            error = e.response.get("error") if e.response else str(e)
-            if error == "invalid_auth" or error == "not_authed":
-                raise SlackAuthError("Invalid Slack authentication", error=error, response=e.response)
-            if error == "missing_scope":
-                raise SlackPermissionError("Missing required Slack scope", error=error, response=e.response)
-            if error == "ratelimited":
-                raise SlackRateLimitError("Slack API rate limited", error=error, response=e.response)
-            raise SlackServiceError(f"Slack API error: {error}", error=error, response=e.response)
-        except Exception as e:
-            if isinstance(e, TimeoutError) or "timeout" in str(e).lower():
-                raise SlackServiceError(f"Slack API request timed out: {str(e)}")
-            raise SlackServiceError(f"Slack API request failed: {str(e)}")
+    async def get_channel_history(
+        self, channel_id: str, oldest: str = None, page_size: int = 200, max_messages: int = 5000
+    ) -> List[Dict[str, Any]]:
+        """Messages newer than ``oldest``, newest first, following Slack's pages."""
+        messages: List[Dict[str, Any]] = []
+        cursor: Optional[str] = None
+        while len(messages) < max_messages:
+            kwargs: Dict[str, Any] = {"channel": channel_id, "limit": page_size}
+            if oldest:
+                kwargs["oldest"] = oldest
+            if cursor:
+                kwargs["cursor"] = cursor
+            try:
+                result = await self.client.conversations_history(**kwargs)
+            except SlackApiError as e:
+                raise _translate(e)
+            except Exception as e:
+                if isinstance(e, TimeoutError) or "timeout" in str(e).lower():
+                    raise SlackServiceError(f"Slack API request timed out: {str(e)}")
+                raise SlackServiceError(f"Slack API request failed: {str(e)}")
+            messages.extend(result.get("messages", []) or [])
+            cursor = (result.get("response_metadata") or {}).get("next_cursor")
+            if not result.get("has_more") or not cursor:
+                break
+        return messages[:max_messages]
 
     async def get_thread_replies(self, channel_id: str, thread_ts: str) -> List[Dict[str, Any]]:
         try:
@@ -139,14 +163,7 @@ class SlackService:
             )
             return result.get("messages", []) or []
         except SlackApiError as e:
-            error = e.response.get("error") if e.response else str(e)
-            if error == "invalid_auth" or error == "not_authed":
-                raise SlackAuthError("Invalid Slack authentication", error=error, response=e.response)
-            if error == "missing_scope":
-                raise SlackPermissionError("Missing required Slack scope", error=error, response=e.response)
-            if error == "ratelimited":
-                raise SlackRateLimitError("Slack API rate limited", error=error, response=e.response)
-            raise SlackServiceError(f"Slack API error: {error}", error=error, response=e.response)
+            raise _translate(e)
         except Exception as e:
             if isinstance(e, TimeoutError) or "timeout" in str(e).lower():
                 raise SlackServiceError(f"Slack API request timed out: {str(e)}")

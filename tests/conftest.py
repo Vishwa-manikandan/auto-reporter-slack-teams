@@ -21,6 +21,10 @@ def _test_settings(monkeypatch):
     monkeypatch.setattr(settings, "SESSION_COOKIE_SECURE", False)
     monkeypatch.setattr(settings, "ALLOW_SIGNUP", True)
     monkeypatch.setattr(settings, "EMAIL_BACKEND", "console")
+    # The background scheduler would use the real database; tests drive it directly.
+    monkeypatch.setattr(settings, "SCHEDULER_ENABLED", False)
+    # Tests build their own throwaway database; don't touch the configured one.
+    monkeypatch.setattr(settings, "RUN_MIGRATIONS_ON_START", False)
     monkeypatch.setattr(settings, "REQUIRE_EMAIL_VERIFICATION", True)
     from app.services import email_service
 
