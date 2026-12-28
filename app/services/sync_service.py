@@ -1,14 +1,23 @@
 import asyncio
+from datetime import timedelta, timezone
 from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
 from app.core.clock import utcnow
+from app.core.config import settings
 from app.models.channel import Channel
 from app.models.message import Message
 from app.models.sync_state import SyncState
 from app.models.workspace import Workspace
-from app.services.slack_service import SlackAuthError, SlackRateLimitError, SlackService, SlackServiceFactory
+from app.services.slack_service import (
+    SlackAuthError,
+    SlackPermissionError,
+    SlackRateLimitError,
+    SlackService,
+    SlackServiceError,
+    SlackServiceFactory,
+)
 
 
 class SyncService:
@@ -31,10 +40,17 @@ class SyncService:
 
         sync_state = self.db.query(SyncState).filter(SyncState.channel_id == channel_id).first()
         oldest = last_sync_ts or (sync_state.last_sync_ts if sync_state else None)
+        if not oldest:
+            # First sync: bring in recent history only, not the channel's whole past.
+            oldest = f"{(utcnow() - timedelta(days=settings.FIRST_SYNC_DAYS)).replace(tzinfo=timezone.utc).timestamp():.6f}"
 
         try:
             messages = await self._fetch_channel_messages_with_retries(service, channel.slack_channel_id, oldest)
         except Exception as e:
+            try:
+                await service.close()
+            except Exception:
+                pass
             return {"synced_count": 0, "new_messages": 0, "status": "failed", "error": str(e)}
 
         await self._annotate_user_names(service, messages)
@@ -50,9 +66,10 @@ class SyncService:
                 sync_state = SyncState(channel_id=channel_id)
                 self.db.add(sync_state)
             if messages:
-                # Update checkpoint to latest ts
-                latest_ts = messages[0].get("ts") if messages else sync_state.last_sync_ts
-                sync_state.last_sync_ts = latest_ts
+                # Checkpoint at the newest message seen, so the next sync only asks for newer ones.
+                newest = max(messages, key=lambda m: float(m.get("ts") or 0)).get("ts")
+                if newest and (not sync_state.last_sync_ts or float(newest) > float(sync_state.last_sync_ts)):
+                    sync_state.last_sync_ts = newest
             sync_state.synced_at = utcnow()
             self.db.commit()
         except Exception:
@@ -71,37 +88,35 @@ class SyncService:
         }
 
     async def _fetch_channel_messages_with_retries(self, service: SlackService, channel_id: str, oldest: str = None, max_retries: int = 3):
-        retries = 0
-        while retries < max_retries:
+        attempt = 0
+        while True:
             try:
                 messages = await service.get_channel_history(channel_id, oldest=oldest)
-                # Also fetch thread replies for messages with threads
-                all_messages = []
-                for msg in messages:
-                    all_messages.append(msg)
-                    thread_ts = msg.get("thread_ts") or msg.get("ts")
-                    if msg.get("reply_count", 0) > 0 or msg.get("thread_ts"):
-                        try:
-                            replies = await service.get_thread_replies(channel_id, thread_ts)
-                            # Avoid duplicating parent
-                            for r in replies:
-                                if r.get("ts") != thread_ts or len(all_messages) == 0:  # include replies
-                                    pass
-                            all_messages.extend([r for r in replies if r.get("ts") != thread_ts])
-                        except Exception:
-                            pass
-                return all_messages
+                break
             except SlackRateLimitError:
-                retries += 1
-                await asyncio.sleep(2 ** retries)
-                continue
-            except (SlackAuthError,):
-                raise
-            except Exception:
-                retries += 1
+                attempt += 1
+                if attempt >= max_retries:
+                    raise
+                await asyncio.sleep(2 ** attempt)
+            except (SlackAuthError, SlackPermissionError):
+                raise  # retrying won't help; the message says what to do
+            except SlackServiceError as exc:
+                attempt += 1
+                if attempt >= max_retries or getattr(exc, "error", None):
+                    raise
                 await asyncio.sleep(1)
-                continue
-        raise Exception("Failed to fetch messages after retries")
+        # Thread replies count too; Slack only returns their parents in the channel history.
+        all_messages = []
+        for msg in messages:
+            all_messages.append(msg)
+            if msg.get("reply_count", 0) > 0:
+                thread_ts = msg.get("thread_ts") or msg.get("ts")
+                try:
+                    replies = await service.get_thread_replies(channel_id, thread_ts)
+                    all_messages.extend(r for r in replies if r.get("ts") != thread_ts)
+                except Exception:
+                    pass
+        return all_messages
 
     async def _annotate_user_names(self, service: SlackService, messages: List[Dict[str, Any]]) -> None:
         """Add a readable "user_name" to each message, so reports name people, not ids."""

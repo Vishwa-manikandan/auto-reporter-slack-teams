@@ -1,12 +1,12 @@
 # Auto-Reporter for Slack Teams
 
-Turn your team's Slack conversations into status reports you can check, correct and share. Auto-Reporter groups blockers, action items, decisions, bugs and feature requests, quotes the message each item came from, and records corrections as evaluation data.
+Turn your team's Slack conversations into status reports you can check, correct and share. Auto-Reporter pulls out blockers, action items, decisions, bugs and feature requests, quotes the message each item came from, and can make and share a report for every channel on a schedule.
 
 ## Run it
 
 ```bash
-cp .env.example .env        # set TOKEN_ENCRYPTION_KEY and your Slack app values
-docker compose up --build   # API + Postgres on http://localhost:8000
+cp .env.example .env        # set TOKEN_ENCRYPTION_KEY, your Slack app and SMTP values
+docker compose up --build   # app + Postgres on http://localhost:8000
 ```
 
 Or without Docker (SQLite, plain http):
@@ -16,23 +16,32 @@ pip install -r requirements.txt
 SESSION_COOKIE_SECURE=false uvicorn app.main:app --reload
 ```
 
-Open http://localhost:8000, create an account, and follow the setup steps:
+Open http://localhost:8000. Visitors see the front page; **Create account** starts the setup:
 
-1. **Connect Slack.** Each organization connects its own workspace through OAuth. Tokens are encrypted at rest. There is no shared bot token.
-2. **Choose channels.** Public channels are joined automatically; invite the app to private ones.
-3. **Sync** recent messages.
+1. **Connect Slack.** Each organization connects its own workspace through OAuth. Tokens are encrypted at rest; there is no shared bot token.
+2. **Choose channels.** Public channels are joined automatically; invite the app to private ones (`/invite @Auto-Reporter`).
+3. **Sync** the last 30 days of messages.
 4. **Create a report** for the last 24 hours or 7 days, then edit it, tick items off, flag wrong ones, export it or post it to Slack.
+5. **Schedule it.** Under **Schedules**, have a channel's report made every day or once a week at a set time in your team's time zone, posted in the channel and/or emailed to the team. Each run syncs first and sends nothing when no one said anything new.
 
 You can also paste a conversation under **New report** without connecting Slack.
 
-### Accounts and security
+### Accounts, teams and data
 
-- New accounts confirm their email before they can use the app (`REQUIRE_EMAIL_VERIFICATION`). People can reset a forgotten password by email, change it under **Account**, and are signed out everywhere else when they do.
-- Owners invite teammates by email under **Team**, as owners or members. Owners connect Slack and manage the team; members create, edit and share reports. An organization always keeps at least one owner, and removing someone signs them out of it straight away. One person can belong to several organizations and switch between them.
-- Emails go through any SMTP provider (`EMAIL_BACKEND=smtp`). With `EMAIL_BACKEND=console` they are printed to the server log, and the Team page shows owners the invitation link to share by hand.
-- Sign-up creates an organization; every workspace, channel, message and report belongs to one, and other customers' records return 404.
-- Passwords are hashed with scrypt. Sessions are HttpOnly, SameSite=Lax, Secure cookies stored only as hashes. Requests that change data need the session's CSRF token. Failed sign-ins are rate limited.
-- `ALLOW_SIGNUP=false` closes registration.
+- New accounts confirm their email before they can use the app. People reset forgotten passwords by email and change them under **Settings**, which signs out their other browsers.
+- Owners invite teammates under **Team**, as owners or members. Owners connect Slack, manage the team and change schedules; members create, edit and share reports. An organization always keeps an owner. One person can belong to several organizations and switch between them.
+- Every workspace, channel, message, schedule and report belongs to one organization; other customers' records return 404.
+- Under **Settings** an owner sets the organization's name and time zone, downloads all of its data as one JSON file (Slack tokens are never included), or deletes the organization and everything in it, which also revokes its Slack token. Anyone can delete their own account; the only owner of a team with other people has to hand over ownership first.
+- Passwords are hashed with scrypt. Sessions are HttpOnly, SameSite=Lax, Secure cookies stored only as hashes. Requests that change data need the session's CSRF token. Failed sign-ins are rate limited. Pages are served under a strict Content-Security-Policy.
+- `/privacy` and `/terms` are starting drafts that name `OPERATOR_NAME` and `CONTACT_EMAIL`. Have them reviewed before you open the service to customers.
+
+### Going live checklist
+
+- An https address, set as `APP_BASE_URL`, with `SESSION_COOKIE_SECURE=true`.
+- A Slack app (see [Slack setup](#slack-setup)) and its client id and secret in `.env`.
+- An SMTP provider (`EMAIL_BACKEND=smtp`), so confirmation, reset, invitation and scheduled-report emails are delivered.
+- `TOKEN_ENCRYPTION_KEY`, a Postgres `DATABASE_URL`, and backups of that database.
+- Run one app process: the scheduler runs inside it. Several processes are safe (a schedule is claimed by exactly one), but one is enough.
 
 ### Extraction
 
@@ -40,7 +49,7 @@ You can also paste a conversation under **New report** without connecting Slack.
 
 ## Why this exists
 
-Status updates are scattered across long threads, so decisions and blockers get lost between standups. This is for small engineering teams that already talk in Slack and want a report they can verify rather than a summary they have to trust. The difference is that every item carries a confidence score (cue strength for rules, model-reported for AI) and a source message, the extractor is scored against labelled threads, and the UI records when an item is wrong.
+Status updates are scattered across long threads, so decisions and blockers get lost between standups. This is for small engineering teams that already talk in Slack and want a report they can verify rather than a summary they have to trust. Every item carries a confidence score and a source message, the extractor is scored against labelled threads, and the UI records when an item is wrong.
 
 ## Status
 
@@ -48,28 +57,19 @@ Only features with an automated test or a recorded check are marked Working.
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| FastAPI service | Working | [`tests/test_api.py`](tests/test_api.py) |
-| Rule extractor (negation, quotes, owners) | Working | [`tests/test_rule_extractor.py`](tests/test_rule_extractor.py) |
-| Labelled evaluation harness | Working | [`tests/test_eval.py`](tests/test_eval.py), [`eval/run_eval.py`](eval/run_eval.py) |
-| Accounts, sign-in sessions, CSRF, rate limiting | Working | [`tests/test_account.py`](tests/test_account.py) |
-| Every API route requires sign-in; per-organization isolation | Working | [`tests/test_isolation.py`](tests/test_isolation.py) |
-| Connect, choose channels, sync, daily/weekly channel reports | Working (Slack mocked) | [`tests/test_channel_reports.py`](tests/test_channel_reports.py) |
-| Reports from pasted text, persistence | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
+| Accounts, email confirmation, password reset, sessions, CSRF, rate limiting | Working | [`tests/test_account.py`](tests/test_account.py), [`tests/test_verification_and_team.py`](tests/test_verification_and_team.py) |
+| Teams, invitations, roles; per-organization isolation | Working | [`tests/test_verification_and_team.py`](tests/test_verification_and_team.py), [`tests/test_isolation.py`](tests/test_isolation.py) |
+| Slack OAuth, channels, sync (paged, incremental), channel reports, posting, disconnect | Working against a local Slack stand-in | [`tests/test_slack_end_to_end.py`](tests/test_slack_end_to_end.py) runs the real Slack client against [`tests/slack_double.py`](tests/slack_double.py); not yet run against a live workspace |
+| Automatic reports (daily/weekly, time zones, Slack and email delivery) | Working | [`tests/test_org_and_schedules.py`](tests/test_org_and_schedules.py), [`tests/test_slack_end_to_end.py`](tests/test_slack_end_to_end.py) |
+| Organization settings, data export, account and organization deletion | Working | [`tests/test_org_and_schedules.py`](tests/test_org_and_schedules.py) |
+| Reports from pasted text; edit, reorder, done, "Wrong?"; Markdown/Slack/email export | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
+| Overview dashboard | Working | [`tests/test_dashboard.py`](tests/test_dashboard.py) |
+| Rule extractor and labelled evaluation | Working | [`tests/test_rule_extractor.py`](tests/test_rule_extractor.py), [`tests/test_eval.py`](tests/test_eval.py) |
+| Database migrations (Alembic), adopting older databases | Working | [`tests/test_migrations.py`](tests/test_migrations.py) |
 | Postgres | Working | Full suite runs against Postgres in CI |
-| Done state, edit, reorder, delete items | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
-| Corrections ("Wrong?") | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
-| Markdown / Slack / email export | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
-| Export provenance and confidence meaning | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
-| Web UI (sign-up, setup, reports, paste) | Partial | Driven end to end in Chromium against the live API; Slack-connected screens not yet run against a live workspace |
-| AI providers (Anthropic, Ollama, OpenAI) | Partial | Provider switch and status endpoint exist; only `rules` runs in CI. Ollama was measured separately below |
-| Slack OAuth | Partial | [`tests/test_oauth.py`](tests/test_oauth.py); not verified against a live workspace here |
-| Slack channel sync | Partial | [`tests/test_slack_service.py`](tests/test_slack_service.py); not verified against a live workspace |
-| Send report to Slack | Partial | Missing-token path tested; not sent to a live channel in this environment |
-| CLI reporter (`autoreporter/`) | Partial | Runs locally; not covered by CI |
-| Electron desktop app | Partial | Shell exists; report generation uses the CLI rule engine, not the FastAPI path |
-| Docker | Partial | Dockerfile and compose file exist; not built in this environment |
-| Mobile app | Not implemented | Expo scaffold with hardcoded sample data |
-| Slack Bolt plugin | Not implemented | Placeholder handlers only |
+| Web UI, desktop and phone | Working | Driven end to end in Chromium (sign-up to Slack report to schedule to deletion) against the app and the Slack stand-in |
+| Docker image and compose | Working | Built and run with Postgres |
+| AI providers (Anthropic, Ollama, OpenAI) | Partial | Only `rules` runs in CI; Ollama measured below |
 | Microsoft Teams | Planned | Not started |
 
 ## Evaluation
@@ -138,43 +138,30 @@ Confidence has a different meaning per mode:
 
 Each exported item that has a confidence score includes it, and the export footer explains which kind it is.
 
-## Quick start
-
-```bash
-git clone https://github.com/Vishwa-manikandan/auto-reporter-slack-teams.git
-cd auto-reporter-slack-teams
-python -m venv venv
-# Windows: venv\Scripts\activate
-# macOS/Linux: source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --reload
-```
-
-- API: http://localhost:8000
-- Web UI: http://localhost:8000/ui/
-- Health: http://localhost:8000/health
-- OpenAPI docs: http://localhost:8000/docs
-
-Database tables are created on startup. Existing SQLite databases get the new `report_items` columns added by a small SQLite-only migration shim; other databases need a manual migration.
-
 ## Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | `sqlite:///./autoreporter.db` | SQLAlchemy connection string |
+| `DATABASE_URL` | `sqlite:///./autoreporter.db` | SQLAlchemy connection string (SQLite or Postgres) |
+| `RUN_MIGRATIONS_ON_START` | `true` | Apply database migrations when the app starts; turn off if you run `alembic upgrade head` yourself |
+| `APP_BASE_URL` | `http://localhost:8000` | Public address, used in links in emails |
+| `EMAIL_BACKEND` | `console` | `smtp` to send real email; `console` writes emails to the log |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM` | | Your email provider |
+| `REQUIRE_EMAIL_VERIFICATION` | `true` | New accounts confirm their email first |
+| `ALLOW_SIGNUP` | `true` | `false` closes registration (invitations still work) |
+| `SESSION_COOKIE_SECURE` | `true` | Keep on behind https; `false` only for plain-http local runs |
+| `SCHEDULER_ENABLED` | `true` | Run automatic reports in the app process |
+| `SCHEDULER_INTERVAL_SECONDS` | `60` | How often it checks for due reports |
+| `FIRST_SYNC_DAYS` | `30` | How far back the first sync of a channel reads |
+| `OPERATOR_NAME`, `CONTACT_EMAIL` | | Who runs the server, shown on the privacy and terms pages |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:8000` | Comma-separated allowed origins |
 | `DEBUG` | `false` | Debug mode |
 | `APP_NAME` | `Auto-Reporter` | Application name |
-| `SLACK_BOT_TOKEN` | empty | Bot token for the standalone CLI only (the web app uses each organization's OAuth token) |
-| `SLACK_CHANNEL_ID` | empty | Default channel for the standalone CLI only |
-| `SLACK_CHANNEL_NAME` | empty | Display name in CLI reports |
 | `SLACK_API_TIMEOUT` | `30.0` | Slack API timeout, seconds |
 | `SLACK_CLIENT_ID` | empty | Slack app client id for OAuth |
 | `SLACK_CLIENT_SECRET` | empty | Slack app client secret for OAuth |
 | `SLACK_REDIRECT_URI` | empty | Must match the Slack app redirect URL |
 | `SLACK_SCOPES` | `channels:read,groups:read,chat:write,users:read` | Requested OAuth scopes |
-| `SLACK_SIGNING_SECRET` | empty | Webhook signature verification (not currently exercised) |
 | `TOKEN_ENCRYPTION_KEY` | empty | Fernet key for stored Slack tokens |
 | `OAUTH_STATE_TTL_SECONDS` | `600` | OAuth state lifetime |
 | `AI_PROVIDER` | `rules` | `rules` (alias `mock`), `anthropic`, `ollama` or `openai` |
@@ -206,140 +193,39 @@ The app asks only for what it uses: listing and reading the channels you choose,
 
 Posting a report uses `POST /api/v1/slack/post` with `report_id` or `text` and a `channel_id` from your organization's selected channels. Without a connected workspace it returns 409 with how to connect one.
 
-## API
+## Database migrations
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/health` | Service and database health |
-| `GET` | `/api/v1/ai/status` | Effective AI provider, model and fallback reason |
-| `POST` | `/api/v1/account/signup` | Create an account and organization (public) |
-| `POST` | `/api/v1/account/login` | Sign in (public) |
-| `POST` | `/api/v1/account/logout` | Sign out |
-| `GET` | `/api/v1/account/me` | Current account, organization and CSRF token |
-| `GET` | `/api/v1/account/setup` | Setup progress for the guided setup screen |
-| `POST` | `/api/v1/account/switch` | Switch to another organization you belong to |
-| `POST` | `/api/v1/account/verify` | Confirm an email address with the emailed token (public) |
-| `POST` | `/api/v1/account/verify/resend` | Send a new confirmation email |
-| `POST` | `/api/v1/account/password/forgot` | Email a reset link; same answer whether or not the account exists (public) |
-| `POST` | `/api/v1/account/password/reset` | Set a new password with the emailed token (public) |
-| `POST` | `/api/v1/account/password/change` | Change password; signs out other sessions |
-| `PATCH` | `/api/v1/account/profile` | Change your name |
-| `GET` | `/api/v1/account/invites/{token}` | Preview an invitation (public) |
-| `POST` | `/api/v1/account/invites/accept` | Join an organization (public; existing accounts must be signed in) |
-| `GET` | `/api/v1/dashboard` | Home screen: open blockers, action items, Slack activity and channels from current reports |
-| `GET` | `/api/v1/team` | Members, and pending invitations for owners |
-| `POST` | `/api/v1/team/invites` | Invite someone (owners) |
-| `DELETE` | `/api/v1/team/invites/{id}` | Cancel an invitation (owners) |
-| `PATCH` | `/api/v1/team/members/{id}` | Change a member's role (owners) |
-| `DELETE` | `/api/v1/team/members/{id}` | Remove a member (owners) |
-| `POST` | `/api/v1/reports/from-text` | Generate and persist a report from pasted messages |
-| `POST` | `/api/v1/reports/daily` | Generate a daily report from synced Slack messages |
-| `POST` | `/api/v1/reports/weekly` | Generate a weekly report from synced Slack messages |
-| `GET` | `/api/v1/reports?q=` | List reports, optionally searching titles and summaries |
-| `GET` | `/api/v1/reports/{id}` | Report with items |
-| `PATCH` | `/api/v1/reports/{id}/items/{item_id}` | Edit text, owner, done state or position |
-| `DELETE` | `/api/v1/reports/{id}/items/{item_id}` | Delete an item |
-| `POST` | `/api/v1/reports/{id}/items/{item_id}/correction` | Record "wrong" / "ok" feedback |
-| `GET` | `/api/v1/reports/{id}/corrections` | List feedback for a report |
-| `GET` | `/api/v1/reports/{id}/export?format=` | `markdown`, `slack` or `email` |
-| `POST` | `/api/v1/reports/{id}/regenerate` | Regenerate a channel report |
-| `DELETE` | `/api/v1/reports/{id}` | Delete a report |
-| `GET` | `/api/v1/auth/slack/install` | Start OAuth (owners) |
-| `GET` | `/api/v1/auth/slack/callback` | OAuth callback |
-| `POST` | `/api/v1/auth/workspaces/{id}/disconnect` | Disconnect Slack and revoke its token (owners) |
-| `GET` | `/api/v1/slack/status` | Slack connection status |
-| `GET` | `/api/v1/slack/channels` | Discover channels |
-| `POST` | `/api/v1/slack/channels/select` | Select channels |
-| `POST` | `/api/v1/slack/post` | Send a report or text to a channel |
-| `POST` | `/api/v1/sync/start` | Start a channel sync |
-| `GET` | `/api/v1/sync/status` | Sync status |
-
-## Architecture
-
-```mermaid
-flowchart LR
-    Slack[Slack workspace] --> OAuth[OAuth install and callback]
-    OAuth --> DB[(SQLite)]
-    Slack --> Sync[Sync service]
-    Sync --> DB
-    DB --> ReportGen[Report generator]
-    ReportGen --> Rules[Rule extractor]
-    ReportGen --> AI[AI provider<br/>rules / Anthropic / Ollama / OpenAI]
-    Rules --> ReportGen
-    AI --> ReportGen
-    ReportGen --> DB
-    DB --> API[FastAPI]
-    API --> UI[Web UI /ui/]
-    API --> Desktop[Electron shell]
-    API --> CLI[CLI reporter]
-    Eval[Labelled eval set] --> Rules
-    Eval --> AI
-```
-
-- The rule extractor and the AI provider are interchangeable; the report generator records which one produced a report.
-- Reports and items are persisted, so done state, edits and ordering survive a refresh.
-- Exports are rendered from stored items, not from the model response, so what you share matches what you reviewed; the provenance and confidence note is part of every export.
+Migrations live in [`migrations/`](migrations) and run when the app starts. A database made by an older version, before migrations existed, is upgraded in place and adopted. To run them yourself, set `RUN_MIGRATIONS_ON_START=false` and run `alembic upgrade head` before starting the new version. After changing a model, add a migration with `alembic revision --autogenerate -m "what changed"`.
 
 ## Web UI
 
-The UI at `/ui/` is dependency-free HTML, CSS and JavaScript served from the same origin as the API, under a strict Content-Security-Policy. It has:
-
-- sign-in and account creation;
-- a guided setup: connect Slack, choose channels, sync, first report;
-- reports from a Slack channel or from pasted text, for the last 24 hours or 7 days;
-- a report history;
-- for each item: a quote of the source message, confidence, edit, reorder, delete, done and "Wrong?";
-- Markdown, Slack-text and email exports, and posting to one of your channels.
-
-There is no sample data and no offline demo mode: everything shown comes from your account.
+The app at `/ui/` is dependency-free HTML, CSS and JavaScript served from the same origin as the API. It has an overview dashboard, reports, new report (from Slack or pasted text), schedules, Slack setup, team and settings, and works on phones with a bottom tab bar. There is no sample data: everything shown comes from your account.
 
 ## Data and privacy
 
-- Synced messages, threads, reports, items, corrections and OAuth state are stored in the configured database (SQLite by default).
-- Slack tokens are encrypted at rest with Fernet when OAuth is used.
-- With `AI_PROVIDER=rules` (the default), no message content leaves the machine.
-- With a cloud provider, message content is sent to that provider when a report is generated. The UI shows which provider is active.
+- Synced messages, threads, reports, items, corrections and schedules are stored in the configured database.
+- Slack tokens are encrypted at rest with Fernet and revoked when Slack is disconnected or the organization is deleted.
+- With `AI_PROVIDER=rules` (the default), no message content leaves the server. With a cloud provider, message content is sent to it when a report is made, and the UI shows which provider is active.
 - No telemetry is included.
 
 ## Testing
 
 ```bash
-python -m pytest -q                 # 71 tests
-python -m ruff check app eval tests # lint baseline
-python eval/run_eval.py --json      # rules evaluation and thresholds
+python -m pytest -q                            # unit, API, migration and Slack stand-in tests
+TEST_DATABASE_URL=postgresql+psycopg://... python -m pytest -q   # the same on Postgres
+python -m ruff check app eval tests migrations
+python eval/run_eval.py --json                 # rules evaluation and thresholds
+python -m tests.slack_double --port 8899       # a local Slack to point SLACK_API_URL / SLACK_AUTHORIZE_URL at
 ```
 
-CI is configured to run all three on pushes and pull requests. No badge is shown yet; a badge should only appear after the workflow has actually gone green on GitHub.
+CI runs these on Python 3.11 to 3.13 and on Postgres for every pull request.
 
-## Limitations and roadmap
+## Limitations
 
-- No API authentication or rate limiting; run it on a trusted network.
-- SQLite is the tested database. `create_all` plus a SQLite-only column shim is not a migration strategy; Alembic is still a TODO.
+- Slack has been exercised through a faithful local stand-in, not a live workspace. Try it with your own Slack app before inviting customers.
 - The evaluation covers 25 synthetic threads, one run per method. It is a regression gate, not a benchmark.
-- The desktop app still uses the CLI rule engine rather than the FastAPI path.
-- Slack OAuth, sync and posting are unit-tested but were not exercised against a live workspace here.
-- The Docker and Electron build commands are provided but were not verified in this environment.
-- The mobile app, Slack Bolt plugin and Teams integration are not implemented.
-
-Roadmap:
-
-- [ ] Alembic migrations
-- [ ] API authentication and per-user isolation
-- [ ] Automated browser test for the UI
-- [ ] Live-workspace Slack integration test
-- [ ] Larger-model evaluation row (Anthropic/OpenAI) under the same harness
-- [ ] Unify the desktop app with the FastAPI report path
-- [ ] Complete or remove the mobile/plugin scaffolds
-
-## Documentation notes
-
-This README replaces earlier claims that were not supported by the code:
-
-- Removed "Phase 1 Foundation", "All Phases Complete" and "Production deployment ready". There is no production deployment or phase tracking in the repository.
-- Downgraded Microsoft Teams, the mobile app and the Slack Bolt plugin from advertised features to Planned/Not implemented; the directories contain scaffolds or placeholders.
-- Removed the claim that the desktop app uses the AI backend. It calls the rule-based CLI.
-- Removed `BharatCode.txt`. It contained a two-line note and no integration code existed.
-- Marked Docker and Electron build commands as unverified rather than presenting them as tested.
+- No two-factor sign-in or single sign-on yet.
+- Microsoft Teams is not supported.
 
 ## License
 

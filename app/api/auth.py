@@ -23,6 +23,10 @@ logger = logging.getLogger("auto_reporter.slack_oauth")
 router = APIRouter()
 
 
+def _slack_api(method: str) -> str:
+    return settings.SLACK_API_URL.rstrip("/") + "/" + method
+
+
 def _hash_state(state: str) -> str:
     return hashlib.sha256(state.encode()).hexdigest()
 
@@ -52,7 +56,7 @@ async def slack_install(ctx: AuthContext = Depends(require_owner), db: Session =
         "redirect_uri": settings.SLACK_REDIRECT_URI,
         "state": state,
     }
-    auth_url = f"https://slack.com/oauth/v2/authorize?{urlencode(params)}"
+    auth_url = f"{settings.SLACK_AUTHORIZE_URL}?{urlencode(params)}"
     return RedirectResponse(url=auth_url)
 
 
@@ -120,7 +124,7 @@ async def _complete_install(db: Session, ctx: AuthContext, code, state, error) -
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
-                "https://slack.com/api/oauth.v2.access",
+                _slack_api("oauth.v2.access"),
                 data={
                     "client_id": settings.SLACK_CLIENT_ID,
                     "client_secret": settings.SLACK_CLIENT_SECRET,
@@ -181,7 +185,7 @@ async def disconnect_workspace(workspace_id: int, ctx: AuthContext = Depends(req
             async with httpx.AsyncClient(timeout=30.0) as client:
                 try:
                     resp = await client.post(
-                        "https://slack.com/api/auth.revoke",
+                        _slack_api("auth.revoke"),
                         headers={"Authorization": f"Bearer {decrypted_token}"},
                     )
                     if resp.status_code == 200:

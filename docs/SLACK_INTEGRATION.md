@@ -52,4 +52,4 @@ Tests use mocked Slack clients (`AsyncMock`) - no real credentials or external A
 - Thread reconstruction workflows
 - Incremental sync/background jobs
 - AI report generation/scheduling
-- Frontend/Electron/Mobile changes
+- Frontend changes

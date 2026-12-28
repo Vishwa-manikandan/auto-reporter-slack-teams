@@ -19,6 +19,7 @@ from app.services.slack_service import (
     SlackRateLimitError,
     SlackService,
     SlackServiceError,
+    error_code,
 )
 
 router = APIRouter()
@@ -141,7 +142,7 @@ async def select_channels(payload: ChannelSelection, ctx: AuthContext = Depends(
                 try:
                     await service.client.conversations_join(channel=channel.slack_channel_id)
                 except SlackApiError as exc:
-                    join_errors.append({"channel": channel.name, "error": exc.response.get("error") if exc.response else str(exc)})
+                    join_errors.append({"channel": channel.name, "error": error_code(exc)})
         finally:
             await service.close()
 
@@ -184,7 +185,7 @@ async def post_message(payload: PostMessageRequest, ctx: AuthContext = Depends(g
     try:
         result = await service.client.chat_postMessage(channel=channel.slack_channel_id, text=text)
     except SlackApiError as exc:
-        error = exc.response.get("error") if exc.response else str(exc)
+        error = error_code(exc)
         raise HTTPException(status_code=502, detail=f"Slack rejected the message: {error}")
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Slack request failed: {exc}")

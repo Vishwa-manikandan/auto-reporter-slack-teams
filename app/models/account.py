@@ -19,6 +19,8 @@ class Organization(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(120), nullable=False)
+    # IANA time zone used for report schedules and dates, e.g. "Asia/Kolkata".
+    timezone = Column(String(64), nullable=False, default="UTC", server_default="UTC")
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
     memberships = relationship("Membership", back_populates="organization", cascade="all, delete-orphan")

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Auto-Reporter turns your team's Slack conversations into status reports: blockers, decisions and action items, each linked to the message it came from.">
+<title>Auto-Reporter: status reports from your Slack channels</title>
+<link rel="stylesheet" href="/ui/assets/site.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/"><span class="logo" aria-hidden="true">A</span>Auto-Reporter</a>
+  <nav aria-label="Account">
+    <a href="/ui/">Sign in</a>
+    <a class="btn" href="/ui/#/signup">Create account</a>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">For teams that live in Slack</p>
+      <h1>Your status report, written from what the team already said.</h1>
+      <p class="lead">Auto-Reporter reads the Slack channels you choose and pulls out the blockers, decisions and action items. Each line links back to the message it came from, so you can check it before you share it.</p>
+      <div class="cta">
+        <a class="btn btn-lg" href="/ui/#/signup">Create your account</a>
+        <a class="link" href="#how">See how it works</a>
+      </div>
+    </div>
+    <div class="preview" aria-hidden="true">
+      <div class="pcard">
+        <div class="ptitle">#eng-platform · this week</div>
+        <div class="prow"><span class="tag tag-o">Blocker</span>Staging certificate expired, deploys paused</div>
+        <div class="prow"><span class="tag tag-g">Decision</span>Ship the billing change on Thursday</div>
+        <div class="prow"><span class="tag">Action</span>Priya renews the cert today</div>
+      </div>
+      <div class="tiles">
+        <div class="tile tile-g"><b>3</b><span>Blockers</span></div>
+        <div class="tile tile-o"><b>8</b><span>Action items</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="steps" aria-labelledby="how-title">
+    <h2 id="how-title">Set up in a few minutes</h2>
+    <ol>
+      <li><b>Connect Slack.</b> An owner approves the Auto-Reporter app for your workspace. It only reads the channels you pick.</li>
+      <li><b>Choose channels.</b> Public or private, as long as the app has been invited.</li>
+      <li><b>Get a report.</b> Make one when you need it, or put each channel on a daily or weekly schedule.</li>
+      <li><b>Check and share.</b> Fix anything that's off, tick off action items, then post it back to Slack, email it, or export it.</li>
+    </ol>
+  </section>
+
+  <section class="features" aria-label="What you get">
+    <div class="feature"><h3>Every line has a source</h3><p>Nothing is made up: each item quotes the Slack message it came from. You decide what goes out.</p></div>
+    <div class="feature"><h3>Automatic reports</h3><p>Daily or weekly, in your team's time zone. Each run syncs first and skips the report when nothing new was said.</p></div>
+    <div class="feature"><h3>Built for a team</h3><p>Invite people as owners or members. Everyone sees the same reports; only owners change Slack and schedules.</p></div>
+    <div class="feature"><h3>Your data stays yours</h3><p>Download everything as one file, or delete your organization and its data at any time from Settings.</p></div>
+  </section>
+</main>
+<footer class="foot">
+  <span>Auto-Reporter</span>
+  <nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
+</footer>
+</body>
+</html>
