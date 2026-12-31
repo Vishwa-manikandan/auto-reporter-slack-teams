@@ -1,5 +1,7 @@
 # Auto-Reporter for Slack Teams
 
+![Auto-Reporter — Deploy is on hold → Blocker found in Slack → Review with source link](docs/motion/workflow.svg)
+
 Turn your team's Slack conversations into status reports you can check, correct and share. Auto-Reporter groups blockers, action items, decisions, bugs and feature requests, quotes the message each item came from, and records corrections as evaluation data.
 
 ## Run it
