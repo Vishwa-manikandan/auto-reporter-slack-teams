@@ -2,7 +2,26 @@
 
 ![Auto-Reporter — Deploy is on hold → Blocker found in Slack → Review with source link](docs/motion/workflow.svg)
 
+**Python · FastAPI · PostgreSQL · Slack · Ollama**
+
 Turn your team's Slack conversations into status reports you can check, correct and share. Auto-Reporter groups blockers, action items, decisions, bugs and feature requests, quotes the message each item came from, and records corrections as evaluation data.
+
+**[When do rules beat a local model?](ENGINEERING_DECISIONS.md)** · [Explore 25 threads](eval/THREADS.md) · [Try it offline](#try-it-offline) · [CI runs](https://github.com/Vishwa-manikandan/auto-reporter-slack-teams/actions/workflows/ci.yml)
+
+On 25 synthetic Slack threads, the rules matched all expected labels and owners in **20 threads**. A single local Llama 3.2 run matched **14**. Each method caught cases the other missed.
+
+## Try it offline
+
+From a checkout with Python 3.11–3.13, run the same extractor the evaluation uses. These commands need no Slack credentials, model or third-party packages.
+
+```bash
+python -m eval.inspect_thread
+python -m eval.inspect_thread hard-implicit-blocker
+python -m eval.inspect_thread --text "The deploy is not blocked anymore."
+python eval/run_eval.py
+```
+
+The first command finds a blocker and assigns the follow-up to Sam. The second exposes a missed blocker. The third checks how the rules handle negation. Use `--list` with the inspector to see every case ID.
 
 ## Run it
 
@@ -54,10 +73,10 @@ Only features with an automated test or a recorded check are marked Working.
 | Rule extractor (negation, quotes, owners) | Working | [`tests/test_rule_extractor.py`](tests/test_rule_extractor.py) |
 | Labelled evaluation harness | Working | [`tests/test_eval.py`](tests/test_eval.py), [`eval/run_eval.py`](eval/run_eval.py) |
 | Accounts, sign-in sessions, CSRF, rate limiting | Working | [`tests/test_account.py`](tests/test_account.py) |
-| Every API route requires sign-in; per-organization isolation | Working | [`tests/test_isolation.py`](tests/test_isolation.py) |
+| Protected routes require sign-in and enforce organization boundaries | Working | [`tests/test_isolation.py`](tests/test_isolation.py) |
 | Connect, choose channels, sync, daily/weekly channel reports | Working (Slack mocked) | [`tests/test_channel_reports.py`](tests/test_channel_reports.py) |
 | Reports from pasted text, persistence | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
-| Postgres | Working | Full suite runs against Postgres in CI |
+| Postgres | Configured | Postgres job configured in [CI](.github/workflows/ci.yml) |
 | Done state, edit, reorder, delete items | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
 | Corrections ("Wrong?") | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
 | Markdown / Slack / email export | Working | [`tests/test_reports_demo.py`](tests/test_reports_demo.py) |
@@ -293,7 +312,7 @@ The UI at `/ui/` is dependency-free HTML, CSS and JavaScript served from the sam
 - for each item: a quote of the source message, confidence, edit, reorder, delete, done and "Wrong?";
 - Markdown, Slack-text and email exports, and posting to one of your channels.
 
-There is no sample data and no offline demo mode: everything shown comes from your account.
+The web dashboard uses your account data. The separate [offline inspector](#try-it-offline) uses synthetic examples.
 
 ## Data and privacy
 
@@ -306,7 +325,7 @@ There is no sample data and no offline demo mode: everything shown comes from yo
 ## Testing
 
 ```bash
-python -m pytest -q                 # 71 tests
+python -m pytest -q
 python -m ruff check app eval tests # lint baseline
 python eval/run_eval.py --json      # rules evaluation and thresholds
 ```
@@ -315,8 +334,8 @@ CI is configured to run all three on pushes and pull requests. No badge is shown
 
 ## Limitations and roadmap
 
-- No API authentication or rate limiting; run it on a trusted network.
-- SQLite is the tested database. `create_all` plus a SQLite-only column shim is not a migration strategy; Alembic is still a TODO.
+- [Account tests](tests/test_account.py) cover sign-in limits and sessions. [Isolation tests](tests/test_isolation.py) check access across organizations.
+- CI is configured for SQLite and PostgreSQL. `create_all` plus a SQLite-only column shim is not a migration strategy; Alembic is still a TODO.
 - The evaluation covers 25 synthetic threads, one run per method. It is a regression gate, not a benchmark.
 - The desktop app still uses the CLI rule engine rather than the FastAPI path.
 - Slack OAuth, sync and posting are unit-tested but were not exercised against a live workspace here.
@@ -326,7 +345,6 @@ CI is configured to run all three on pushes and pull requests. No badge is shown
 Roadmap:
 
 - [ ] Alembic migrations
-- [ ] API authentication and per-user isolation
 - [ ] Automated browser test for the UI
 - [ ] Live-workspace Slack integration test
 - [ ] Larger-model evaluation row (Anthropic/OpenAI) under the same harness
